@@ -1,0 +1,62 @@
+name: Build release
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable-x86_64-pc-windows-gnu
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Prepare worker dependencies
+        shell: pwsh
+        run: |
+          uv venv .venv-gpu --python 3.12
+          uv pip install --python .venv-gpu/Scripts/python.exe "libclang==18.1.1" "onnxruntime==1.23.2"
+
+      - name: Test decoder and worker protocol
+        shell: pwsh
+        run: ./scripts/build-worker.ps1 -TestOnly
+
+      - name: Build worker
+        shell: pwsh
+        run: ./scripts/build-worker.ps1 -OutputDir artifacts/bin
+
+      - name: Package worker
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force artifacts/koma-core | Out-Null
+          Copy-Item artifacts/bin/* artifacts/koma-core/
+          Copy-Item README.md, AGENTS.md, protocol/v1.md artifacts/koma-core/
+          Compress-Archive -Path artifacts/koma-core -DestinationPath artifacts/koma-core-windows-x86_64.zip -Force
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: koma-core-${{ github.sha }}
+          path: artifacts/koma-core-windows-x86_64.zip
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/koma-core-windows-x86_64.zip

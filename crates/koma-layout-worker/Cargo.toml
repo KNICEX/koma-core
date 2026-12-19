@@ -1,0 +1,28 @@
+[package]
+name = "koma-layout-worker"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.88"
+publish = false
+
+[lib]
+name = "koma_layout"
+
+[features]
+default = ["inference"]
+inference = ["dep:ort"]
+
+[[bin]]
+name = "koma-layout-worker"
+path = "src/main.rs"
+required-features = ["inference"]
+
+[dependencies]
+ndarray = "0.17"
+ort = { optional = true, version = "=2.0.0-rc.12", default-features = false, features = ["std", "load-dynamic", "api-23", "cuda", "ndarray"] }
+opencv = { version = "0.98", default-features = false, features = ["clang-runtime", "imgcodecs", "imgproc"] }
+geos = {version = "11", features = ["static", "v3_11_0"]}
+anyhow = "1"
+base64 = "0.22"
+serde = {version = "1", features = ["derive"]}
+serde_json = "1"

@@ -1,0 +1,10 @@
+# Build output
+/target/
+/artifacts/
+/runs/
+.venv-gpu/
+*.onnx
+*.pt
+*.bin
+.vscode/
+.idea/
