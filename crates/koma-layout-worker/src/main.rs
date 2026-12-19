@@ -54,7 +54,11 @@ impl Request {
                 .collect::<Result<Vec<_>>>()?;
             return Ok(json!({"image_size":page.image_size(),"grid_size":GRID_SIZE,"grids":grids}));
         }
-        let threshold = if self.threshold == 0. { 0.02 } else { self.threshold };
+        let threshold = if self.threshold == 0. {
+            0.02
+        } else {
+            self.threshold
+        };
         let mut body = serde_json::to_value(page.decode(
             threshold,
             Options {
@@ -77,8 +81,12 @@ struct PostJob {
 
 fn response(id: u64, result: Result<Value>) -> Value {
     match result {
-        Ok(body) => json!({"protocol_version": PROTOCOL_VERSION, "id": id, "ok": true, "body": body}),
-        Err(error) => json!({"protocol_version": PROTOCOL_VERSION, "id": id, "ok": false, "error": format!("{error:#}")}),
+        Ok(body) => {
+            json!({"protocol_version": PROTOCOL_VERSION, "id": id, "ok": true, "body": body})
+        }
+        Err(error) => {
+            json!({"protocol_version": PROTOCOL_VERSION, "id": id, "ok": false, "error": format!("{error:#}")})
+        }
     }
 }
 
@@ -205,7 +213,9 @@ fn run_inference_pool(
     }
 
     for handle in post_handles {
-        handle.join().map_err(|_| anyhow::anyhow!("postprocess worker panicked"))?;
+        handle
+            .join()
+            .map_err(|_| anyhow::anyhow!("postprocess worker panicked"))?;
     }
     Ok(())
 }
@@ -217,7 +227,9 @@ fn main() -> Result<()> {
     let ocr = if replay {
         None
     } else {
-        Some(PathBuf::from(args.next().context("expected OCR ONNX path")?))
+        Some(PathBuf::from(
+            args.next().context("expected OCR ONNX path")?,
+        ))
     };
     let weights = PathBuf::from(weights);
     let mut freeze = None;
@@ -236,7 +248,9 @@ fn main() -> Result<()> {
 
     let (request_tx, request_rx) = mpsc::sync_channel::<Request>(32);
     let (response_tx, response_rx) = mpsc::channel::<Value>();
-    let inference = thread::spawn(move || run_inference_pool(weights, ocr, tta, freeze, request_rx, response_tx));
+    let inference = thread::spawn(move || {
+        run_inference_pool(weights, ocr, tta, freeze, request_rx, response_tx)
+    });
     let writer = thread::spawn(move || -> Result<()> {
         let stdout = io::stdout();
         let mut out = stdout.lock();
@@ -317,10 +331,8 @@ mod protocol_tests {
 
     #[test]
     fn unsupported_protocol_version_is_rejected() {
-        let request: Request = serde_json::from_str(
-            r#"{"protocol_version":2,"id":7,"image":"page.png"}"#,
-        )
-        .unwrap();
+        let request: Request =
+            serde_json::from_str(r#"{"protocol_version":2,"id":7,"image":"page.png"}"#).unwrap();
         let error = validate_protocol(&request).unwrap_err().to_string();
         assert!(error.contains("unsupported worker protocol version 2"));
     }

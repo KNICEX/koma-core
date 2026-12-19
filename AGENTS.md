@@ -11,5 +11,6 @@
 - Keep the release runner pinned to a compatible Windows image. Cache Cargo,
   the native SDK and the Python environment, while allowing dependency changes
   to invalidate those caches.
-- Keep the OpenCV binding generator on the pinned LLVM distribution from
-  `scripts/build-worker.ps1`; do not rely on the runner's system Clang version.
+- Keep the OpenCV binding generator arguments and MinGW SDK pinned in
+  `scripts/build-worker.ps1`; keep its Windows header compatibility flag when
+  changing the compiler environment.

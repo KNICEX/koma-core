@@ -12,20 +12,36 @@ pub struct Engine {
     size: usize,
     tta: bool,
 }
-fn load(path: &Path) -> Result<Session> {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Device {
+    Auto,
+    Cpu,
+    Cuda,
+}
+
+fn parse_device(value: &str) -> Result<Device> {
+    match value.trim().to_ascii_lowercase().as_str() {
+        "" | "auto" => Ok(Device::Auto),
+        "cpu" => Ok(Device::Cpu),
+        "cuda" => Ok(Device::Cuda),
+        _ => anyhow::bail!("KOMA_LAYOUT_DEVICE must be auto, cpu or cuda"),
+    }
+}
+
+fn requested_device() -> Result<Device> {
+    if let Ok(value) = std::env::var("KOMA_LAYOUT_DEVICE") {
+        return parse_device(&value);
+    }
+    let path = std::env::current_exe()?.with_file_name("device.txt");
+    let value = std::fs::read_to_string(path).unwrap_or_else(|_| "auto".to_owned());
+    parse_device(&value)
+}
+
+fn load(path: &Path, device: Device) -> Result<Session> {
     let mut builder = Session::builder()?
         .with_intra_threads(2)
         .map_err(|e| anyhow!("{e}"))?;
-    let cuda = match std::env::var("KOMA_LAYOUT_DEVICE").as_deref() {
-        Ok("cpu") => false,
-        Ok("cuda") => true,
-        Err(_) | Ok("") => {
-            std::fs::read_to_string(std::env::current_exe()?.with_file_name("device.txt"))
-                .is_ok_and(|s| s.trim() == "cuda")
-        }
-        _ => anyhow::bail!("KOMA_LAYOUT_DEVICE must be cpu or cuda"),
-    };
-    if cuda {
+    if device == Device::Cuda {
         let cuda = ep::CUDA::default()
             .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic)
             .build()
@@ -41,6 +57,24 @@ fn load(path: &Path) -> Result<Session> {
     );
     Ok(s)
 }
+
+fn load_pair(weights: &Path, ocr: &Path, device: Device) -> Result<(Session, Session)> {
+    Ok((load(weights, device)?, load(ocr, device)?))
+}
+
+fn load_with_fallback(weights: &Path, ocr: &Path) -> Result<(Session, Session)> {
+    match requested_device()? {
+        Device::Cpu => load_pair(weights, ocr, Device::Cpu),
+        Device::Cuda => load_pair(weights, ocr, Device::Cuda),
+        Device::Auto => match load_pair(weights, ocr, Device::Cuda) {
+            Ok(sessions) => Ok(sessions),
+            Err(error) => {
+                eprintln!("CUDA unavailable, falling back to CPU: {error:#}");
+                load_pair(weights, ocr, Device::Cpu)
+            }
+        },
+    }
+}
 impl Engine {
     pub fn new(weights: &Path, ocr: &Path) -> Result<Self> {
         let runtime = std::env::current_exe()?.with_file_name("onnxruntime.dll");
@@ -48,7 +82,9 @@ impl Engine {
             ensure!(runtime.is_file(), "missing {}", runtime.display());
             ort::init_from(runtime)?.commit();
         }
-        let layout = load(weights).with_context(|| format!("loading {}", weights.display()))?;
+        let (layout, ocr) = load_with_fallback(weights, ocr).with_context(|| {
+            format!("loading models {} and {}", weights.display(), ocr.display())
+        })?;
         let shape = layout.inputs()[0]
             .dtype()
             .tensor_shape()
@@ -64,7 +100,7 @@ impl Engine {
         let size = shape[2] as usize;
         Ok(Self {
             layout,
-            ocr: load(ocr).context("loading PaddleOCR")?,
+            ocr,
             size,
             tta: false,
         })
@@ -151,6 +187,23 @@ fn average(mut direct: Array2<f32>, turned: Array2<f32>) -> Array2<f32> {
     direct += &turned.slice(s![..;-1,..]).t();
     direct *= 0.5;
     direct
+}
+
+#[cfg(test)]
+mod device_tests {
+    use super::*;
+
+    #[test]
+    fn empty_and_auto_select_automatic_mode() {
+        assert_eq!(parse_device("").unwrap(), Device::Auto);
+        assert_eq!(parse_device("auto").unwrap(), Device::Auto);
+    }
+
+    #[test]
+    fn explicit_devices_are_supported() {
+        assert_eq!(parse_device("CPU").unwrap(), Device::Cpu);
+        assert_eq!(parse_device("cuda").unwrap(), Device::Cuda);
+    }
 }
 #[test]
 fn tta_restores_orientation() {
