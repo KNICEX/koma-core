@@ -2,7 +2,7 @@
 
 `koma-core` contains the Rust layout runtime used by koma. It provides the `koma_layout` decoder library and the `koma-layout-worker` JSON Lines process.
 
-The runtime accepts an image path plus a layout threshold, runs the U-Net and PaddleOCR models, and returns pre-delivery panel polygons in original image coordinates. Go remains responsible for recipes, delivery ordering, persistence and product APIs.
+The runtime accepts an image path plus a layout threshold, runs the U-Net and PaddleOCR models, and returns pre-delivery panel polygons in original image coordinates. The release package includes the two ONNX files under `models/segment/`. Go remains responsible for recipes, delivery ordering, persistence and product APIs.
 
 ## Repository layout
 
@@ -22,8 +22,10 @@ cargo test --manifest-path Cargo.toml --locked --no-default-features
 The inference worker needs the two ONNX files and the runtime DLLs beside the executable. The worker starts as follows.
 
 ```powershell
-koma-layout-worker.exe <layout-unet.onnx> <ocr.onnx>
+koma-layout-worker.exe models/segment/layout-unet.onnx models/segment/PP-OCRv5_server_det.onnx
 ```
+
+The default release package is CPU-only. Set `KOMA_LAYOUT_DEVICE=cuda` only when the package has the CUDA ONNX Runtime provider and its CUDA/cuDNN DLLs, or use the local `scripts/build-worker.ps1` build with the GPU Python environment. The worker also reads an adjacent `device.txt` when the environment variable is unset.
 
 Use `--replay` with frozen `.bin` inputs for offline decision comparisons.
 

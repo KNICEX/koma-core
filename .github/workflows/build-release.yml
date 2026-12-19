@@ -18,6 +18,8 @@ jobs:
     steps:
       - name: Check out source
         uses: actions/checkout@v4
+        with:
+          lfs: true
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@stable
@@ -47,6 +49,8 @@ jobs:
           New-Item -ItemType Directory -Force artifacts/koma-core | Out-Null
           Copy-Item artifacts/bin/* artifacts/koma-core/
           Copy-Item README.md, AGENTS.md, protocol/v1.md artifacts/koma-core/
+          New-Item -ItemType Directory -Force artifacts/koma-core/models/segment | Out-Null
+          Copy-Item models/segment/* artifacts/koma-core/models/segment/
           Compress-Archive -Path artifacts/koma-core -DestinationPath artifacts/koma-core-windows-x86_64.zip -Force
 
       - name: Upload build artifact

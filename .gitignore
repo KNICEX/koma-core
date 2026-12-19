@@ -4,6 +4,9 @@
 /runs/
 .venv-gpu/
 *.onnx
+!models/
+!models/segment/
+!models/segment/*.onnx
 *.pt
 *.bin
 .vscode/
