@@ -48,7 +48,7 @@ jobs:
         shell: pwsh
         run: |
           uv venv .venv-gpu --python 3.12
-          uv pip install --python .venv-gpu/Scripts/python.exe "libclang==18.1.1" "onnxruntime==1.23.2"
+          uv pip install --python .venv-gpu/Scripts/python.exe "onnxruntime==1.23.2"
 
       - name: Test decoder and worker protocol
         shell: pwsh

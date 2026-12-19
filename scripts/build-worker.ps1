@@ -44,7 +44,17 @@ try {
         tar.exe -xf $archive -C $sdk
         if ($LASTEXITCODE) { throw 'Cannot unpack LLVM' }
     }
-    $env:LIBCLANG_PATH = (Resolve-Path "$PythonRoot/Lib/site-packages/clang/native").Path
+    # The hosted Windows images can ship newer MSVC headers than the Python
+    # libclang wheel. Use a pinned LLVM distribution for the OpenCV bindings
+    # generator so its parser matches those headers.
+    $llvm = "$sdk/llvm-19.1.7"
+    if (-not (Test-Path "$llvm/bin/libclang.dll")) {
+        $archive = Get-LayoutSdkFile llvm.exe 'https://github.com/llvm/llvm-project/releases/download/llvmorg-19.1.7/LLVM-19.1.7-win64.exe' 'F19AE5BC4823AC69EC01DC2DED503EC80A04AD2208DDA1595D1F0413C148EF90'
+        $job = Start-Process -FilePath $archive -ArgumentList @('/S', "/D=$llvm") -WindowStyle Hidden -Wait -PassThru
+        if ($job.ExitCode) { throw 'Cannot install LLVM' }
+    }
+    if (-not (Test-Path "$llvm/bin/libclang.dll")) { throw 'LLVM libclang.dll is missing' }
+    $env:LIBCLANG_PATH = (Resolve-Path "$llvm/bin").Path
     $env:OPENCV_CLANG_ARGS = '--target=x86_64-w64-windows-gnu'
     $env:OPENCV_INCLUDE_PATHS = "$sdk/opencv/build/include"
     $env:OPENCV_LINK_PATHS = "$sdk/local/x64/mingw/lib"
