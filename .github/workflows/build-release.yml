@@ -14,7 +14,9 @@ env:
 
 jobs:
   build:
-    runs-on: windows-latest
+    # Pin the image because the latest image may update MSVC headers before
+    # the libclang version used by the opencv bindings is updated.
+    runs-on: windows-2022
     steps:
       - name: Check out source
         uses: actions/checkout@v4
@@ -28,6 +30,19 @@ jobs:
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
+
+      - name: Restore build caches
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+            runs/native-sdk
+            .venv-gpu
+          key: ${{ runner.os }}-koma-core-${{ hashFiles('Cargo.lock', 'scripts/build-worker.ps1', '.github/workflows/build-release.yml') }}
+          restore-keys: |
+            ${{ runner.os }}-koma-core-
 
       - name: Prepare worker dependencies
         shell: pwsh

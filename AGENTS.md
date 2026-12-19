@@ -5,4 +5,9 @@
 - Keep model-free decoder tests and worker protocol tests in this repository.
 - Keep training, product APIs, recipes, reading order and persistence in the `koma` repository.
 - Use UTF-8 for Rust code and documentation.
-- Do not commit build output, native SDK caches, ONNX weights or frozen user data.
+- Do not commit build output, native SDK caches or frozen user data. Runtime ONNX
+  models under `models/segment/` are tracked with Git LFS and are included in
+  release packages.
+- Keep the release runner pinned to a compatible Windows image. Cache Cargo,
+  the native SDK and the Python environment, while allowing dependency changes
+  to invalidate those caches.
