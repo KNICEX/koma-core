@@ -1,38 +1,180 @@
 # koma-core
 
-`koma-core` contains the Rust layout runtime used by koma. It provides the `koma_layout` decoder library and the `koma-layout-worker` JSON Lines process.
+**Comic page layout decoding runtime**
 
-The runtime accepts an image path plus a layout threshold, runs the U-Net and PaddleOCR models, and returns pre-delivery panel polygons in original image coordinates. The release package includes the two ONNX files under `models/segment/`. Go remains responsible for recipes, delivery ordering, persistence and product APIs.
+[简体中文](README.zh-CN.md)
+
+## Project overview
+
+`koma-core` is a Rust runtime for comic page layout decoding. It turns a comic page into panel polygons in the original image coordinate system. The runtime combines a layout U-Net, PaddleOCR text detection, geometric evidence and conservative path validation. It provides both a reusable decoder library and a long-lived JSON Lines worker.
+
+This project focuses on layout inference and post-processing. Cropping, reading order and business-data persistence are outside the worker's scope.
+
+## Processing pipeline
+
+1. The layout model produces edge, center and text probability maps on a fixed decoder grid.
+2. PaddleOCR detects text regions and supplies protected contours for the decoder.
+3. Candidate gutters are proposed from whitespace, frame evidence and model responses.
+4. The path planner evaluates straight paths and short detours around local interruptions.
+5. Geometry, artwork, text and parent-region checks validate each candidate.
+6. Accepted cuts recursively subdivide a region. A failed or ambiguous cut keeps the larger region intact.
+7. The worker returns integer polygons in original image coordinates.
+
+## Post-processing principles
+
+The decoder is deliberately conservative. A false split damages panel context, so keeping a slightly larger region is usually safer when the evidence is weak.
+
+### Prefer a continuous, reliable gutter
+
+Continuous whitespace and stable frame evidence receive more support than isolated weak strokes. A single thin mark or a small dense patch is not enough to split a scene by itself.
+
+### Route around a local protrusion
+
+When artwork interrupts an otherwise plausible gutter, the path planner may route around it. The detour must stay inside the parent region, remain short and retain enough visible support. If no safe route exists, the candidate is rejected.
+
+![Detour around a local protrusion](docs/images/protrusion-detour.svg)
+
+*Illustrative schematic. The green path is an accepted in-region detour.*
+
+### Protect text regions
+
+Detected text regions reserve a protected corridor. A line that crosses text inside a speech balloon or enclosed caption can be vetoed, including after slope calibration. This prevents a strong gutter from cutting a balloon or caption apart.
+
+![OCR protected cut](docs/images/ocr-protected-cut.svg)
+
+*Illustrative schematic. The right-hand path avoids the OCR-protected text region.*
+
+### Keep shared objects together
+
+If two candidate panels would divide one connected object or rely on the same unsupported boundary, validation rejects the boundary, keeps the current parent region and continues with other candidates.
+
+When both sides have their own clear frame and gutter, sharing the same subject does not by itself block a split. Here, “merge” means keeping the common parent region. It does not create a new business-level panel entity.
+
+![Shared object keeps a region together](docs/images/shared-object-merge.svg)
+
+*Illustrative schematic. The shared object remains inside one parent region.*
+
+### Prefer stable evidence over aggressive coverage
+
+Candidates compete across orientations and calibrated alternatives. Stronger frame support, alignment and valid geometry win. An empty result is valid when no candidate can be justified.
+
+## Example result
+
+The image below explains the basic decision flow. It is an illustrative schematic, not a prediction from a specific comic page.
+
+![Comic page layout overview](docs/images/panel-layout-overview-en.svg)
+
+*Real responses contain integer points in source-image coordinates.*
 
 ## Repository layout
 
 - `crates/koma-layout-worker/src/lib.rs` contains the reusable decoder library.
 - `crates/koma-layout-worker/src/main.rs` contains the long-lived worker process.
+- `crates/koma-layout-worker/src/decoder/` contains candidate search, scoring and validation.
+- `crates/koma-layout-worker/src/routing/` contains straight-line and detour routing.
+- `crates/koma-layout-worker/src/text.rs` contains OCR region preparation.
 - `protocol/v1.md` documents the worker protocol.
+- `models/segment/README.md` documents the bundled ONNX model files.
 - `crates/koma-layout-worker/src/tests.rs` contains model-free decoder regression tests.
 
-## Local checks
+## Usage
 
-The decoder tests do not require model files or ONNX Runtime. They require the native OpenCV and GEOS dependencies used by the crate.
+The release package contains the worker executable, model files and DirectML and CPU runtime files. A local build needs the native OpenCV and GEOS dependencies used by the crate.
+
+### Run tests
+
+These tests do not load ONNX models. They are useful for checking the Rust and native dependencies first.
 
 ```powershell
 cargo test --manifest-path Cargo.toml --locked --no-default-features
 ```
 
-The inference worker needs the two ONNX files and the runtime DLLs beside the executable. The worker starts as follows.
+### Start the worker
+
+Run this command from the release package root. `--device auto` probes CUDA, then DirectML, then CPU.
 
 ```powershell
-koma-layout-worker.exe models/segment/layout-unet.onnx models/segment/PP-OCRv5_server_det.onnx --device auto --inference-threads 1 --postprocess-threads 2
+koma-layout-worker.exe `
+  models/segment/layout-unet.onnx `
+  models/segment/PP-OCRv5_server_det.onnx `
+  --device auto `
+  --inference-threads 1 `
+  --postprocess-threads 2
 ```
 
-The optional `--device` argument accepts `auto`, `cpu`, `cuda` or `directml`. In `auto`, the worker probes CUDA first, then uses DirectML, then CPU. `cpu` forces CPU, `cuda` requires a compatible CUDA runtime, and `directml` requires the bundled DirectML runtime. The command-line argument takes precedence over `KOMA_LAYOUT_DEVICE` and the adjacent `device.txt`. When `--device` is omitted, the existing selection order remains `KOMA_LAYOUT_DEVICE`, adjacent `device.txt`, then `auto`.
+The worker stays alive after startup. Write one UTF-8 JSON request per line to standard input and read one UTF-8 JSON response per line from standard output. Logs are written to standard error, so they do not mix with protocol output.
 
-Use `--replay` with frozen `.bin` inputs for offline decision comparisons.
+### Send one split request
 
-The --inference-threads option controls the number of model inference workers and --postprocess-threads controls the number of decoder workers. Both values must be positive integers and take precedence over KOMA_LAYOUT_INFERENCE_THREADS and KOMA_LAYOUT_POSTPROCESS_THREADS. If neither form is set, the defaults are 1 inference worker and 2 post-processing workers.
+This PowerShell example reads one comic page and returns its panel polygons. The `image` path must be accessible to the worker process. Returned points use the source image coordinate system.
 
-## Releases
+```powershell
+$request = @'
+{"protocol_version":1,"id":17,"image":"D:/books/page-001.png","threshold":0.02}
+'@
 
-`.github/workflows/build-release.yml` runs on manual dispatch and `v*` tags. It tests the decoder, builds the Windows worker with its OpenCV and ONNX Runtime DLLs, and uploads a release archive. The archive contains the worker executable, runtime files and protocol documentation.
+$request | .\koma-layout-worker.exe `
+  .\models\segment\layout-unet.onnx `
+  .\models\segment\PP-OCRv5_server_det.onnx `
+  --device auto
+```
 
-The release package contains the DirectML runtime and CPU support files. CUDA Provider, CUDA and cuDNN DLLs are supplied by users who need CUDA. The worker searches for them under `runtime/cuda`, beside the executable, and in the directories listed in `KOMA_LAYOUT_CUDA_PATH` separated by semicolons. It falls back to DirectML and CPU when those files are unavailable. DirectML files are bundled under `runtime/dml`.
+The `body.panels` field contains the panel list. Each panel has a `points` array. `panels: []` means that no safe split was found. It is a valid result and does not indicate a worker failure.
+
+The full request and response contract is in [`protocol/v1.md`](protocol/v1.md). Add `"debug": true` for PNG diagnostic layers and `"trace": true` for decoder events and timing. The worker accepts multiple requests in one process. Each request must occupy one line.
+
+## Device and thread configuration
+
+`--device auto|cpu|cuda|directml` overrides `KOMA_LAYOUT_DEVICE` and the `device.txt` beside the worker. `auto` probes CUDA, then DirectML, then CPU. CUDA is searched under `runtime/cuda`, beside the worker and in the semicolon-separated directories in `KOMA_LAYOUT_CUDA_PATH`. DirectML files are bundled under `runtime/dml`.
+
+`--inference-threads` and `--postprocess-threads` override `KOMA_LAYOUT_INFERENCE_THREADS` and `KOMA_LAYOUT_POSTPROCESS_THREADS`. Both values must be positive integers. Defaults are one inference worker and two post-processing workers.
+
+## DirectML performance reference
+
+The Windows release package includes the DirectML runtime, so CUDA does not need to be configured separately. Set the device explicitly when you want to use DirectML.
+
+```powershell
+--device directml
+```
+
+The following local reference used the Windows package in this repository, an NVIDIA GeForce RTX 5070 Ti Laptop GPU with 12 GB of VRAM and a simple 1600 × 2400 test image.
+
+| Item | Reference |
+| --- | --- |
+| First request | About 1.2 seconds, including model loading and DirectML initialization |
+| Warm single-page request | About 0.26 seconds |
+| Additional VRAM used by the worker | About 1.5 GB, excluding VRAM already used by the system and other applications |
+| Worker process memory | About 370 MB |
+
+These figures are for sizing only. Page dimensions, text density, CPU, graphics driver and background VRAM use will change the result. DirectML accelerates layout and OCR inference. Image decoding, geometry checks and panel post-processing still run on the CPU.
+
+### Threads and warm-up
+
+Each inference worker owns its own model sessions. Models are loaded when the worker handles its first request, so the first request is usually slower. Reusing one long-lived worker avoids loading the models for every page.
+
+Start with one inference worker on DirectML. Increasing `--inference-threads` creates more model sessions and uses more VRAM. It may increase throughput, but it can also add scheduling overhead and is not guaranteed to be faster.
+
+`--postprocess-threads` affects decoding, path validation and polygon generation after inference. It does not replace inference workers. The default of one inference worker and two post-processing workers is a practical starting point for DirectML.
+
+### Measuring your own workload
+
+Add `"trace": true` to a request to receive decoder events and `total_ms`. Warm the worker with one page, then compare several pages with similar dimensions. Do not use the warm-up request as stable performance data.
+
+Enabling `--tta` runs the layout model a second time on a rotated page and usually increases latency. It is intended for offline experiments rather than throughput-oriented processing.
+
+## Models and release artifacts
+
+The tracked model files are
+
+- `models/segment/layout-unet.onnx`
+- `models/segment/PP-OCRv5_server_det.onnx`
+
+They are tracked with Git LFS and included in release packages. CUDA Provider, CUDA and cuDNN redistributables are supplied by users who need CUDA. Release archives contain the worker, model files and the bundled DirectML and CPU runtime files.
+
+## Scope and limitations
+
+- Output polygons are pre-delivery geometry. Cropping, reading order and persistence belong to downstream systems.
+- The decoder is tuned for comic-page structure. It is not a general document-layout engine.
+- OCR is used as geometric evidence and a protection signal. The worker does not return recognized text.
+- A valid `panels: []` response means that no safe split was found.
+- The diagrams in this README are conceptual SVGs. They explain the decisions and are not claims about a specific page prediction.

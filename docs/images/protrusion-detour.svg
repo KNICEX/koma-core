@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+  <title id="title">Detour around a local protrusion</title>
+  <desc id="desc">A small artwork protrusion interrupts a gutter. The decoder routes around it when the detour remains inside the parent region.</desc>
+  <rect width="1200" height="560" fill="#f6f7fb"/>
+  <text x="58" y="68" font-family="Segoe UI, sans-serif" font-size="30" font-weight="700" fill="#172033">Small protrusions are routed around</text>
+  <text x="58" y="103" font-family="Segoe UI, sans-serif" font-size="18" fill="#596579">A local interruption does not force a cut through artwork when a short in-region detour is available</text>
+  <g transform="translate(100 155)">
+    <rect width="420" height="300" rx="8" fill="#fffdf7" stroke="#263247" stroke-width="5"/>
+    <path d="M0 150H420" stroke="#ef5350" stroke-width="5" stroke-dasharray="12 10"/>
+    <circle cx="210" cy="150" r="54" fill="#f7b267" stroke="#e07a5f" stroke-width="5"/>
+    <path d="M180 130l60 40M240 130l-60 40" stroke="#fff" stroke-width="6"/>
+    <text x="210" y="342" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="18" fill="#ef5350">straight cut would bisect art</text>
+  </g>
+  <path d="M585 305H690" stroke="#4c6fff" stroke-width="5" marker-end="url(#arrow)"/>
+  <g transform="translate(770 155)">
+    <rect width="420" height="300" rx="8" fill="#fffdf7" stroke="#263247" stroke-width="5"/>
+    <path d="M0 150 C118 150 132 150 155 102 C178 55 242 55 265 102 C288 150 302 150 420 150" fill="none" stroke="#27ae60" stroke-width="6"/>
+    <circle cx="210" cy="150" r="54" fill="#f7b267" stroke="#e07a5f" stroke-width="5"/>
+    <path d="M180 130l60 40M240 130l-60 40" stroke="#fff" stroke-width="6"/>
+    <text x="210" y="342" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="18" fill="#27ae60">short in-region detour accepted</text>
+  </g>
+  <defs><marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M0 0L12 6L0 12Z" fill="#4c6fff"/></marker></defs>
+</svg>

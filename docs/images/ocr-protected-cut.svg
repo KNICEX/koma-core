@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+  <title id="title">OCR protected cut</title>
+  <desc id="desc">A straight candidate cut crosses a speech balloon, so the decoder rejects it and keeps the region together.</desc>
+  <rect width="1200" height="560" fill="#f6f7fb"/>
+  <text x="58" y="68" font-family="Segoe UI, sans-serif" font-size="30" font-weight="700" fill="#172033">OCR protects readable text</text>
+  <text x="58" y="103" font-family="Segoe UI, sans-serif" font-size="18" fill="#596579">Text boxes reserve a corridor and can veto a cut that would cross an enclosed caption</text>
+  <g transform="translate(75 155)">
+    <rect width="420" height="300" rx="8" fill="#fffdf7" stroke="#263247" stroke-width="5"/>
+    <path d="M0 148H420" stroke="#ef5350" stroke-width="5" stroke-dasharray="12 10"/>
+    <ellipse cx="210" cy="148" rx="105" ry="58" fill="#fff" stroke="#ef5350" stroke-width="4"/>
+    <path d="M170 200l-30 35 50-25" fill="#fff" stroke="#ef5350" stroke-width="4"/>
+    <text x="210" y="154" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="26" font-weight="700" fill="#263247">セリフ / text</text>
+    <text x="210" y="342" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="18" fill="#ef5350">candidate rejected</text>
+  </g>
+  <path d="M555 305H675" stroke="#4c6fff" stroke-width="5" marker-end="url(#arrow)"/>
+  <g transform="translate(760 155)">
+    <rect width="420" height="300" rx="8" fill="#fffdf7" stroke="#263247" stroke-width="5"/>
+    <path d="M0 148 C92 148 120 148 152 112 C180 80 240 80 268 112 C300 148 330 148 420 148" fill="none" stroke="#27ae60" stroke-width="6"/>
+    <ellipse cx="210" cy="148" rx="105" ry="58" fill="#fff" stroke="#27ae60" stroke-width="4"/>
+    <path d="M170 200l-30 35 50-25" fill="#fff" stroke="#27ae60" stroke-width="4"/>
+    <text x="210" y="154" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="26" font-weight="700" fill="#263247">セリフ / text</text>
+    <text x="210" y="342" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="18" fill="#27ae60">route around text</text>
+  </g>
+  <defs><marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M0 0L12 6L0 12Z" fill="#4c6fff"/></marker></defs>
+</svg>

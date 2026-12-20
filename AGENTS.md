@@ -23,3 +23,8 @@
 - Keep the OpenCV binding generator arguments and MinGW SDK pinned in
   `scripts/build-worker.ps1`; keep its Windows header compatibility flag when
   changing the compiler environment.
+
+## Documentation conventions
+
+- Keep user-facing README documentation in separate `README.md` and `README.zh-CN.md` files, with reciprocal language links and matching examples.
+- Store repository-owned README diagrams under `docs/images/` as UTF-8 SVG files. Label conceptual diagrams as illustrative schematics and do not present them as measured model output.

@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="560" viewBox="0 0 1200 560" role="img" aria-labelledby="title desc">
+  <title id="title">Shared object keeps panels together</title>
+  <desc id="desc">Two candidate panels would split one connected object, so the decoder rejects the boundary and keeps one parent region.</desc>
+  <rect width="1200" height="560" fill="#f6f7fb"/>
+  <text x="58" y="68" font-family="Segoe UI, sans-serif" font-size="30" font-weight="700" fill="#172033">Shared artwork can keep a region together</text>
+  <text x="58" y="103" font-family="Segoe UI, sans-serif" font-size="18" fill="#596579">When a boundary would split one connected object, validation prefers the parent region</text>
+  <g transform="translate(90 155)">
+    <rect width="420" height="300" rx="8" fill="#fffdf7" stroke="#263247" stroke-width="5"/>
+    <path d="M210 0V300" stroke="#ef5350" stroke-width="5" stroke-dasharray="12 10"/>
+    <path d="M105 210 C110 120 160 80 210 148 C260 80 310 120 315 210 C285 245 240 250 210 230 C180 250 135 245 105 210Z" fill="#85c7a3" stroke="#368f68" stroke-width="6"/>
+    <text x="210" y="342" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="18" fill="#ef5350">candidate would split one object</text>
+  </g>
+  <path d="M575 305H680" stroke="#4c6fff" stroke-width="5" marker-end="url(#arrow)"/>
+  <g transform="translate(770 155)">
+    <rect width="420" height="300" rx="8" fill="#fffdf7" stroke="#263247" stroke-width="5"/>
+    <rect x="8" y="8" width="404" height="284" rx="4" fill="#4c6fff" opacity=".08"/>
+    <path d="M105 210 C110 120 160 80 210 148 C260 80 310 120 315 210 C285 245 240 250 210 230 C180 250 135 245 105 210Z" fill="#85c7a3" stroke="#368f68" stroke-width="6"/>
+    <text x="210" y="342" text-anchor="middle" font-family="Segoe UI, sans-serif" font-size="18" fill="#27ae60">parent region retained</text>
+  </g>
+  <defs><marker id="arrow" markerWidth="12" markerHeight="12" refX="10" refY="6" orient="auto"><path d="M0 0L12 6L0 12Z" fill="#4c6fff"/></marker></defs>
+</svg>
