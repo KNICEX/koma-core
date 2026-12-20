@@ -63,7 +63,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force artifacts/koma-core | Out-Null
-          Copy-Item artifacts/bin/* artifacts/koma-core/
+          Copy-Item artifacts/bin/* artifacts/koma-core/ -Recurse
           Copy-Item README.md, AGENTS.md, protocol/v1.md artifacts/koma-core/
           New-Item -ItemType Directory -Force artifacts/koma-core/models/segment | Out-Null
           Copy-Item models/segment/* artifacts/koma-core/models/segment/
