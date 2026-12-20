@@ -2,7 +2,7 @@
 //! Requests are multiplexed by id so a small inference pool can feed a bounded
 //! post-processing pool without starting another model process.
 use anyhow::{ensure, Context, Result};
-use koma_layout::{Engine, Options, PreparedPage, GRID_SIZE};
+use koma_layout::{validate_device, Engine, Options, PreparedPage, GRID_SIZE};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, Write},
@@ -13,6 +13,22 @@ use std::{
 };
 
 const PROTOCOL_VERSION: u32 = 1;
+
+fn parse_thread_count(value: &str, flag: &str) -> Result<usize> {
+    let count = value
+        .parse::<usize>()
+        .with_context(|| format!("{flag} must be a positive integer"))?;
+    ensure!(count > 0, "{flag} must be a positive integer");
+    Ok(count)
+}
+
+fn environment_thread_count(name: &str, default: usize) -> usize {
+    std::env::var(name)
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|&count| count > 0)
+        .unwrap_or(default)
+}
 
 fn default_protocol_version() -> u32 {
     PROTOCOL_VERSION
@@ -120,6 +136,7 @@ fn inference_worker(
     ocr: Option<PathBuf>,
     tta: bool,
     freeze: Option<PathBuf>,
+    device: Option<String>,
     request_rx: Arc<Mutex<mpsc::Receiver<Request>>>,
     post_tx: mpsc::SyncSender<PostJob>,
     response_tx: mpsc::Sender<Value>,
@@ -136,7 +153,9 @@ fn inference_worker(
             let (started, page) = if let Some(ref ocr) = ocr {
                 let engine = match &mut engine {
                     Some(engine) => engine,
-                    slot => slot.insert(Engine::new(&weights, ocr)?.with_tta(tta)),
+                    slot => slot.insert(
+                        Engine::new_with_device(&weights, ocr, device.as_deref())?.with_tta(tta),
+                    ),
                 };
                 (Instant::now(), engine.prepare(&request.image)?)
             } else {
@@ -177,19 +196,16 @@ fn run_inference_pool(
     ocr: Option<PathBuf>,
     tta: bool,
     freeze: Option<PathBuf>,
+    device: Option<String>,
+    inference_threads: Option<usize>,
+    postprocess_threads: Option<usize>,
     request_rx: mpsc::Receiver<Request>,
     response_tx: mpsc::Sender<Value>,
 ) -> Result<()> {
-    let inference_count = std::env::var("KOMA_LAYOUT_INFERENCE_THREADS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(1);
-    let post_count = std::env::var("KOMA_LAYOUT_POSTPROCESS_THREADS")
-        .ok()
-        .and_then(|value| value.parse::<usize>().ok())
-        .filter(|value| *value > 0)
-        .unwrap_or(2);
+    let inference_count = inference_threads
+        .unwrap_or_else(|| environment_thread_count("KOMA_LAYOUT_INFERENCE_THREADS", 1));
+    let post_count = postprocess_threads
+        .unwrap_or_else(|| environment_thread_count("KOMA_LAYOUT_POSTPROCESS_THREADS", 2));
     let (post_tx, post_rx) = mpsc::sync_channel::<PostJob>(post_count * 2);
     let post_handles = postprocess_workers(post_count, post_rx, response_tx.clone());
     let request_rx = Arc::new(Mutex::new(request_rx));
@@ -201,8 +217,18 @@ fn run_inference_pool(
         let weights = weights.clone();
         let ocr = ocr.clone();
         let freeze = freeze.clone();
+        let device = device.clone();
         inference_handles.push(thread::spawn(move || {
-            inference_worker(weights, ocr, tta, freeze, request_rx, post_tx, response_tx)
+            inference_worker(
+                weights,
+                ocr,
+                tta,
+                freeze,
+                device,
+                request_rx,
+                post_tx,
+                response_tx,
+            )
         }));
     }
     drop(post_tx);
@@ -234,6 +260,9 @@ fn main() -> Result<()> {
     let weights = PathBuf::from(weights);
     let mut freeze = None;
     let mut tta = false;
+    let mut device = None;
+    let mut inference_threads = None;
+    let mut postprocess_threads = None;
     while let Some(flag) = args.next() {
         if flag == "--freeze" && !replay {
             freeze = Some(PathBuf::from(
@@ -241,6 +270,23 @@ fn main() -> Result<()> {
             ));
         } else if flag == "--tta" && !replay {
             tta = true;
+        } else if flag == "--device" && !replay {
+            let value = args.next().context("expected device")?;
+            let value = value.to_str().context("device must be valid UTF-8")?;
+            validate_device(value)?;
+            device = Some(value.to_owned());
+        } else if flag == "--inference-threads" {
+            let value = args.next().context("expected inference thread count")?;
+            let value = value
+                .to_str()
+                .context("inference thread count must be valid UTF-8")?;
+            inference_threads = Some(parse_thread_count(value, "--inference-threads")?);
+        } else if flag == "--postprocess-threads" {
+            let value = args.next().context("expected postprocess thread count")?;
+            let value = value
+                .to_str()
+                .context("postprocess thread count must be valid UTF-8")?;
+            postprocess_threads = Some(parse_thread_count(value, "--postprocess-threads")?);
         } else {
             anyhow::bail!("unknown option {flag:?}");
         }
@@ -249,7 +295,17 @@ fn main() -> Result<()> {
     let (request_tx, request_rx) = mpsc::sync_channel::<Request>(32);
     let (response_tx, response_rx) = mpsc::channel::<Value>();
     let inference = thread::spawn(move || {
-        run_inference_pool(weights, ocr, tta, freeze, request_rx, response_tx)
+        run_inference_pool(
+            weights,
+            ocr,
+            tta,
+            freeze,
+            device,
+            inference_threads,
+            postprocess_threads,
+            request_rx,
+            response_tx,
+        )
     });
     let writer = thread::spawn(move || -> Result<()> {
         let stdout = io::stdout();
@@ -335,5 +391,12 @@ mod protocol_tests {
             serde_json::from_str(r#"{"protocol_version":2,"id":7,"image":"page.png"}"#).unwrap();
         let error = validate_protocol(&request).unwrap_err().to_string();
         assert!(error.contains("unsupported worker protocol version 2"));
+    }
+
+    #[test]
+    fn thread_count_must_be_positive() {
+        assert_eq!(parse_thread_count("3", "--inference-threads").unwrap(), 3);
+        assert!(parse_thread_count("0", "--inference-threads").is_err());
+        assert!(parse_thread_count("fast", "--inference-threads").is_err());
     }
 }

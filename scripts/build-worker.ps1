@@ -2,7 +2,7 @@ param(
     [switch]$TestOnly,
     [string]$OutputDir = (Join-Path $PSScriptRoot '../artifacts/bin'),
     [string]$SdkDir = (Join-Path $PSScriptRoot '../runs/native-sdk'),
-    [string]$PythonRoot = (Join-Path $PSScriptRoot '../.venv-gpu')
+    [string]$PythonRoot = (Join-Path $PSScriptRoot '../.venv-worker')
 )
 
 $ErrorActionPreference = 'Stop'
@@ -77,22 +77,17 @@ try {
     }
     cargo build --release --locked --manifest-path $manifest
     if ($LASTEXITCODE) { throw 'Worker build failed' }
-    $packages = "$PythonRoot/Lib/site-packages"
-    $ort = "$packages/onnxruntime/capi"
+    $dmlOrt = "$PythonRoot/ort-dml/onnxruntime/capi"
+    if (-not (Test-Path -LiteralPath $dmlOrt)) {
+        throw "Missing ONNX Runtime package files at $dmlOrt"
+    }
     Copy-Item "$sdk/local/x64/mingw/bin/libopencv*.dll" -Destination $bin
     foreach ($name in 'libgcc_s_seh-1','libwinpthread-1','libstdc++-6') {
         Copy-Item -LiteralPath "$sdk/mingw64/bin/$name.dll" -Destination $bin
     }
-    Copy-Item "$ort/onnxruntime*.dll" -Destination $bin
-    $device = 'cpu'
-    if (Test-Path "$ort/onnxruntime_providers_cuda.dll") {
-        foreach ($name in 'cudart','cufft','cudnn','cublas','nvrtc','nvJitLink') {
-            Copy-Item "$packages/torch/lib/$name*.dll" -Destination $bin
-        }
-        $available = uv run --offline --python "$PythonRoot/Scripts/python.exe" python -c "import torch; print(int(torch.cuda.is_available()))"
-        if ($LASTEXITCODE) { throw 'Could not probe CUDA during installation' }
-        if ($available -eq '1') { $device = 'cuda' }
-    }
+    $dmlRuntime = New-Item -ItemType Directory -Force (Join-Path $bin 'runtime/dml')
+    Copy-Item -LiteralPath "$dmlOrt/onnxruntime.dll", "$dmlOrt/onnxruntime_providers_shared.dll", "$dmlOrt/DirectML.dll" -Destination $dmlRuntime
+    $device = 'auto'
     Set-Content -Encoding ascii -LiteralPath "$bin/device.txt" -Value $device
     Copy-Item -LiteralPath "$root/target/release/koma-layout-worker.exe" -Destination $bin
 } finally {

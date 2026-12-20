@@ -19,7 +19,7 @@ required-features = ["inference"]
 
 [dependencies]
 ndarray = "0.17"
-ort = { optional = true, version = "=2.0.0-rc.12", default-features = false, features = ["std", "load-dynamic", "api-23", "cuda", "ndarray"] }
+ort = { optional = true, version = "=2.0.0-rc.12", default-features = false, features = ["std", "load-dynamic", "api-23", "cuda", "directml", "ndarray"] }
 opencv = { version = "0.98", default-features = false, features = ["clang-runtime", "imgcodecs", "imgproc"] }
 geos = {version = "11", features = ["static", "v3_11_0"]}
 anyhow = "1"

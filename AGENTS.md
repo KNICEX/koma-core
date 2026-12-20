@@ -11,6 +11,15 @@
 - Keep the release runner pinned to a compatible Windows image. Cache Cargo,
   the native SDK and the Python environment, while allowing dependency changes
   to invalidate those caches.
+- Keep worker device selection compatible. `--device auto|cpu|cuda|directml` overrides
+  `KOMA_LAYOUT_DEVICE` and adjacent `device.txt`; auto must try CUDA, DirectML
+  and CPU in that order.
+- Keep CUDA discovery compatible. Search user-supplied CUDA ONNX Runtime files under
+  `runtime/cuda`, beside the worker, and in the semicolon-separated `KOMA_LAYOUT_CUDA_PATH`
+  directories. Keep bundled DirectML files under `runtime/dml`.
+- Keep worker thread selection compatible. The --inference-threads and
+  --postprocess-threads options override their corresponding KOMA_LAYOUT_*
+  environment variables and require positive integers.
 - Keep the OpenCV binding generator arguments and MinGW SDK pinned in
   `scripts/build-worker.ps1`; keep its Windows header compatibility flag when
   changing the compiler environment.

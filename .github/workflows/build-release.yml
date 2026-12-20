@@ -39,7 +39,7 @@ jobs:
             ~/.cargo/git
             target
             runs/native-sdk
-            .venv-gpu
+            .venv-worker
           key: ${{ runner.os }}-koma-core-${{ hashFiles('Cargo.lock', 'scripts/build-worker.ps1', '.github/workflows/build-release.yml') }}
           restore-keys: |
             ${{ runner.os }}-koma-core-
@@ -47,8 +47,9 @@ jobs:
       - name: Prepare worker dependencies
         shell: pwsh
         run: |
-          uv venv .venv-gpu --python 3.12
-          uv pip install --python .venv-gpu/Scripts/python.exe "libclang==18.1.1" "onnxruntime==1.23.2"
+          uv venv .venv-worker --python 3.12
+          uv pip install --python .venv-worker/Scripts/python.exe "libclang==18.1.1"
+          uv pip install --python .venv-worker/Scripts/python.exe --no-deps --target .venv-worker/ort-dml "onnxruntime-directml==1.23.0"
 
       - name: Test decoder and worker protocol
         shell: pwsh

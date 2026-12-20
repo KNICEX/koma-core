@@ -22,7 +22,7 @@ use vision::*;
 
 pub use diagnostics::Layer;
 #[cfg(feature = "inference")]
-pub use model::Engine;
+pub use model::{validate_device, Engine};
 pub const GRID_SIZE: usize = 768;
 const N: usize = GRID_SIZE;
 pub type Pt = [f64; 2];

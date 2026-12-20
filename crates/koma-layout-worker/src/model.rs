@@ -4,7 +4,10 @@ use anyhow::anyhow;
 use ndarray::{Array4, Axis};
 use opencv::{core::Vec3b, imgcodecs};
 use ort::{ep, session::Session, value::Tensor};
-use std::path::Path;
+use std::{
+    env,
+    path::{Path, PathBuf},
+};
 
 pub struct Engine {
     layout: Session,
@@ -17,6 +20,7 @@ enum Device {
     Auto,
     Cpu,
     Cuda,
+    DirectML,
 }
 
 fn parse_device(value: &str) -> Result<Device> {
@@ -24,8 +28,14 @@ fn parse_device(value: &str) -> Result<Device> {
         "" | "auto" => Ok(Device::Auto),
         "cpu" => Ok(Device::Cpu),
         "cuda" => Ok(Device::Cuda),
-        _ => anyhow::bail!("KOMA_LAYOUT_DEVICE must be auto, cpu or cuda"),
+        "directml" | "dml" => Ok(Device::DirectML),
+        _ => anyhow::bail!("device must be auto, cpu, cuda or directml"),
     }
+}
+
+/// Validate a worker device selection before starting the request loop.
+pub fn validate_device(value: &str) -> Result<()> {
+    parse_device(value).map(|_| ())
 }
 
 fn requested_device() -> Result<Device> {
@@ -35,6 +45,145 @@ fn requested_device() -> Result<Device> {
     let path = std::env::current_exe()?.with_file_name("device.txt");
     let value = std::fs::read_to_string(path).unwrap_or_else(|_| "auto".to_owned());
     parse_device(&value)
+}
+
+fn executable_dir() -> Result<PathBuf> {
+    Ok(env::current_exe()?
+        .parent()
+        .context("worker executable has no parent directory")?
+        .to_owned())
+}
+
+fn runtime_path(device: Device) -> Result<PathBuf> {
+    let root = executable_dir()?;
+    let candidate = match device {
+        Device::Cuda => return Ok(cuda_runtime_dir()?.join("onnxruntime.dll")),
+        Device::DirectML => root.join("runtime/dml/onnxruntime.dll"),
+        Device::Cpu | Device::Auto => {
+            let dml = root.join("runtime/dml/onnxruntime.dll");
+            if dml.is_file() {
+                return Ok(dml);
+            }
+            root.join("onnxruntime.dll")
+        }
+    };
+    if candidate.is_file() {
+        return Ok(candidate);
+    }
+    if device == Device::DirectML {
+        let legacy = root.join("DirectML.dll");
+        let core = root.join("onnxruntime.dll");
+        ensure!(
+            legacy.is_file() && core.is_file(),
+            "missing DirectML runtime beside {}",
+            core.display()
+        );
+        return Ok(core);
+    }
+    ensure!(candidate.is_file(), "missing {}", candidate.display());
+    Ok(candidate)
+}
+
+fn cuda_runtime_dir() -> Result<PathBuf> {
+    let root = executable_dir()?;
+    let mut candidates = vec![root.join("runtime/cuda"), root];
+    if let Some(paths) = env::var_os("KOMA_LAYOUT_CUDA_PATH") {
+        candidates.extend(env::split_paths(&paths));
+    }
+    for candidate in candidates {
+        if candidate.join("onnxruntime.dll").is_file()
+            && candidate.join("onnxruntime_providers_cuda.dll").is_file()
+        {
+            return Ok(candidate);
+        }
+    }
+    anyhow::bail!(
+        "CUDA ONNX Runtime files were not found; place onnxruntime.dll and \
+         onnxruntime_providers_cuda.dll beside the worker or set KOMA_LAYOUT_CUDA_PATH"
+    )
+}
+
+fn cuda_search_dirs(runtime_dir: &Path) -> Result<Vec<PathBuf>> {
+    let mut dirs = vec![runtime_dir.to_owned()];
+    if let Some(paths) = env::var_os("KOMA_LAYOUT_CUDA_PATH") {
+        dirs.extend(env::split_paths(&paths));
+    }
+    Ok(dirs)
+}
+
+fn configure_cuda_paths(runtime_dir: &Path) -> Result<()> {
+    let paths = cuda_search_dirs(runtime_dir)?;
+    env::set_var("PATH", env::join_paths(paths)?);
+    Ok(())
+}
+
+fn preload_cuda_dependency(name: &str, dirs: &[PathBuf]) -> Result<()> {
+    for dir in dirs {
+        let path = dir.join(name);
+        if path.is_file() {
+            return ort::util::preload_dylib(path).map_err(|error| anyhow!("{name}: {error}"));
+        }
+    }
+    anyhow::bail!(
+        "CUDA dependency {name} was not found beside the CUDA runtime or in KOMA_LAYOUT_CUDA_PATH"
+    )
+}
+
+fn probe_cuda() -> Result<PathBuf> {
+    let runtime_dir = cuda_runtime_dir()?;
+    let search_dirs = cuda_search_dirs(&runtime_dir)?;
+    configure_cuda_paths(&runtime_dir)?;
+    for name in [
+        "cudart64_12.dll",
+        "cublasLt64_12.dll",
+        "cublas64_12.dll",
+        "cufft64_11.dll",
+        "cudnn64_9.dll",
+        "cudnn_graph64_9.dll",
+        "cudnn_ops64_9.dll",
+        "cudnn_heuristic64_9.dll",
+        "cudnn_adv64_9.dll",
+        "cudnn_cnn64_9.dll",
+        "cudnn_engines_precompiled64_9.dll",
+        "cudnn_engines_runtime_compiled64_9.dll",
+    ] {
+        preload_cuda_dependency(name, &search_dirs)
+            .with_context(|| format!("loading CUDA dependency {name}"))?;
+    }
+    Ok(runtime_dir)
+}
+
+fn directml_runtime_available() -> bool {
+    let root = match executable_dir() {
+        Ok(root) => root,
+        Err(_) => return false,
+    };
+    root.join("runtime/dml/onnxruntime.dll").is_file()
+        || (root.join("onnxruntime.dll").is_file() && root.join("DirectML.dll").is_file())
+}
+
+fn select_device(requested: Device) -> Result<Device> {
+    if requested != Device::Auto {
+        if requested == Device::Cuda {
+            probe_cuda()?;
+        }
+        return Ok(requested);
+    }
+    match probe_cuda() {
+        Ok(_) => {
+            eprintln!("CUDA runtime is available");
+            Ok(Device::Cuda)
+        }
+        Err(error) => {
+            eprintln!("CUDA unavailable, trying DirectML: {error:#}");
+            if directml_runtime_available() {
+                Ok(Device::DirectML)
+            } else {
+                eprintln!("DirectML runtime is unavailable, using CPU");
+                Ok(Device::Cpu)
+            }
+        }
+    }
 }
 
 fn load(path: &Path, device: Device) -> Result<Session> {
@@ -49,6 +198,18 @@ fn load(path: &Path, device: Device) -> Result<Session> {
         builder = builder
             .with_execution_providers([cuda])
             .map_err(|e| anyhow!("{e}"))?;
+    } else if device == Device::DirectML {
+        let dml = ep::DirectML::default()
+            .with_device_filter(ep::directml::DeviceFilter::Gpu)
+            .build()
+            .error_on_failure();
+        builder = builder
+            .with_parallel_execution(false)
+            .map_err(|e| anyhow!("{e}"))?
+            .with_memory_pattern(false)
+            .map_err(|e| anyhow!("{e}"))?
+            .with_execution_providers([dml])
+            .map_err(|e| anyhow!("{e}"))?;
     }
     let s = builder.commit_from_file(path)?;
     ensure!(
@@ -62,29 +223,40 @@ fn load_pair(weights: &Path, ocr: &Path, device: Device) -> Result<(Session, Ses
     Ok((load(weights, device)?, load(ocr, device)?))
 }
 
-fn load_with_fallback(weights: &Path, ocr: &Path) -> Result<(Session, Session)> {
-    match requested_device()? {
-        Device::Cpu => load_pair(weights, ocr, Device::Cpu),
-        Device::Cuda => load_pair(weights, ocr, Device::Cuda),
-        Device::Auto => match load_pair(weights, ocr, Device::Cuda) {
-            Ok(sessions) => Ok(sessions),
-            Err(error) => {
-                eprintln!("CUDA unavailable, falling back to CPU: {error:#}");
-                load_pair(weights, ocr, Device::Cpu)
-            }
-        },
-    }
-}
 impl Engine {
     pub fn new(weights: &Path, ocr: &Path) -> Result<Self> {
-        let runtime = std::env::current_exe()?.with_file_name("onnxruntime.dll");
+        Self::new_with_device(weights, ocr, None)
+    }
+    pub fn new_with_device(weights: &Path, ocr: &Path, device: Option<&str>) -> Result<Self> {
+        let requested = match device {
+            Some(value) => parse_device(value)?,
+            None => requested_device()?,
+        };
+        let device = select_device(requested)?;
+        let runtime = runtime_path(device)?;
+        if device == Device::DirectML {
+            if let Some(path) = runtime.parent().map(|path| path.join("DirectML.dll")) {
+                if path.is_file() {
+                    ort::util::preload_dylib(path)?;
+                }
+            }
+        }
         if cfg!(windows) {
             ensure!(runtime.is_file(), "missing {}", runtime.display());
-            ort::init_from(runtime)?.commit();
+            ort::init_from(&runtime)?.commit();
         }
-        let (layout, ocr) = load_with_fallback(weights, ocr).with_context(|| {
-            format!("loading models {} and {}", weights.display(), ocr.display())
-        })?;
+        let (layout, ocr) = match load_pair(weights, ocr, device) {
+            Ok(pair) => pair,
+            Err(error) if requested == Device::Auto && device != Device::Cpu => {
+                eprintln!("{device:?} unavailable, falling back to CPU: {error:#}");
+                load_pair(weights, ocr, Device::Cpu)?
+            }
+            Err(error) => {
+                return Err(error).with_context(|| {
+                    format!("loading models {} and {}", weights.display(), ocr.display())
+                })
+            }
+        };
         let shape = layout.inputs()[0]
             .dtype()
             .tensor_shape()
@@ -203,6 +375,12 @@ mod device_tests {
     fn explicit_devices_are_supported() {
         assert_eq!(parse_device("CPU").unwrap(), Device::Cpu);
         assert_eq!(parse_device("cuda").unwrap(), Device::Cuda);
+        assert_eq!(parse_device("directml").unwrap(), Device::DirectML);
+    }
+
+    #[test]
+    fn invalid_device_is_rejected() {
+        assert!(validate_device("metal").is_err());
     }
 }
 #[test]
