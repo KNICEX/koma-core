@@ -19,16 +19,27 @@ pub struct Engine {
 enum Device {
     Auto,
     Cpu,
+    #[cfg(not(target_os = "macos"))]
     Cuda,
+    #[cfg(not(target_os = "macos"))]
     DirectML,
+    #[cfg(target_os = "macos")]
+    CoreML,
 }
 
 fn parse_device(value: &str) -> Result<Device> {
     match value.trim().to_ascii_lowercase().as_str() {
         "" | "auto" => Ok(Device::Auto),
         "cpu" => Ok(Device::Cpu),
+        #[cfg(not(target_os = "macos"))]
         "cuda" => Ok(Device::Cuda),
+        #[cfg(not(target_os = "macos"))]
         "directml" | "dml" => Ok(Device::DirectML),
+        #[cfg(target_os = "macos")]
+        "coreml" => Ok(Device::CoreML),
+        #[cfg(target_os = "macos")]
+        _ => anyhow::bail!("device must be auto, cpu or coreml on macOS"),
+        #[cfg(not(target_os = "macos"))]
         _ => anyhow::bail!("device must be auto, cpu, cuda or directml"),
     }
 }
@@ -54,6 +65,20 @@ fn executable_dir() -> Result<PathBuf> {
         .to_owned())
 }
 
+#[cfg(target_os = "macos")]
+fn runtime_path(_: Device) -> Result<PathBuf> {
+    Ok(executable_dir()?.join("runtime/libonnxruntime.dylib"))
+}
+
+#[cfg(target_os = "macos")]
+fn select_device(requested: Device) -> Result<Device> {
+    Ok(match requested {
+        Device::Auto => Device::CoreML,
+        explicit => explicit,
+    })
+}
+
+#[cfg(not(target_os = "macos"))]
 fn runtime_path(device: Device) -> Result<PathBuf> {
     let root = executable_dir()?;
     let candidate = match device {
@@ -84,6 +109,7 @@ fn runtime_path(device: Device) -> Result<PathBuf> {
     Ok(candidate)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn cuda_runtime_dir() -> Result<PathBuf> {
     let root = executable_dir()?;
     let mut candidates = vec![root.join("runtime/cuda"), root];
@@ -103,6 +129,7 @@ fn cuda_runtime_dir() -> Result<PathBuf> {
     )
 }
 
+#[cfg(not(target_os = "macos"))]
 fn cuda_search_dirs(runtime_dir: &Path) -> Result<Vec<PathBuf>> {
     let mut dirs = vec![runtime_dir.to_owned()];
     if let Some(paths) = env::var_os("KOMA_LAYOUT_CUDA_PATH") {
@@ -111,12 +138,14 @@ fn cuda_search_dirs(runtime_dir: &Path) -> Result<Vec<PathBuf>> {
     Ok(dirs)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn configure_cuda_paths(runtime_dir: &Path) -> Result<()> {
     let paths = cuda_search_dirs(runtime_dir)?;
     env::set_var("PATH", env::join_paths(paths)?);
     Ok(())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn preload_cuda_dependency(name: &str, dirs: &[PathBuf]) -> Result<()> {
     for dir in dirs {
         let path = dir.join(name);
@@ -129,6 +158,7 @@ fn preload_cuda_dependency(name: &str, dirs: &[PathBuf]) -> Result<()> {
     )
 }
 
+#[cfg(not(target_os = "macos"))]
 fn probe_cuda() -> Result<PathBuf> {
     let runtime_dir = cuda_runtime_dir()?;
     let search_dirs = cuda_search_dirs(&runtime_dir)?;
@@ -153,6 +183,7 @@ fn probe_cuda() -> Result<PathBuf> {
     Ok(runtime_dir)
 }
 
+#[cfg(not(target_os = "macos"))]
 fn directml_runtime_available() -> bool {
     let root = match executable_dir() {
         Ok(root) => root,
@@ -162,6 +193,7 @@ fn directml_runtime_available() -> bool {
         || (root.join("onnxruntime.dll").is_file() && root.join("DirectML.dll").is_file())
 }
 
+#[cfg(not(target_os = "macos"))]
 fn select_device(requested: Device) -> Result<Device> {
     if requested != Device::Auto {
         if requested == Device::Cuda {
@@ -190,6 +222,18 @@ fn load(path: &Path, device: Device) -> Result<Session> {
     let mut builder = Session::builder()?
         .with_intra_threads(2)
         .map_err(|e| anyhow!("{e}"))?;
+    #[cfg(target_os = "macos")]
+    if device == Device::CoreML {
+        // PP-OCRv5 uses MaxPool with ceil_mode and SAME padding, which MLProgram rejects.
+        let coreml = ep::CoreML::default()
+            .with_model_format(ep::coreml::ModelFormat::NeuralNetwork)
+            .build()
+            .error_on_failure();
+        builder = builder
+            .with_execution_providers([coreml])
+            .map_err(|e| anyhow!("{e}"))?;
+    }
+    #[cfg(not(target_os = "macos"))]
     if device == Device::Cuda {
         let cuda = ep::CUDA::default()
             .with_conv_algorithm_search(ep::cuda::ConvAlgorithmSearch::Heuristic)
@@ -234,6 +278,7 @@ impl Engine {
         };
         let device = select_device(requested)?;
         let runtime = runtime_path(device)?;
+        #[cfg(not(target_os = "macos"))]
         if device == Device::DirectML {
             if let Some(path) = runtime.parent().map(|path| path.join("DirectML.dll")) {
                 if path.is_file() {
@@ -241,7 +286,7 @@ impl Engine {
                 }
             }
         }
-        if cfg!(windows) {
+        if cfg!(any(windows, target_os = "macos")) {
             ensure!(runtime.is_file(), "missing {}", runtime.display());
             ort::init_from(&runtime)?.commit();
         }
@@ -374,6 +419,28 @@ mod device_tests {
     #[test]
     fn explicit_devices_are_supported() {
         assert_eq!(parse_device("CPU").unwrap(), Device::Cpu);
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn macos_device_selection() {
+        assert_eq!(parse_device("CoreML").unwrap(), Device::CoreML);
+        assert_eq!(select_device(Device::Auto).unwrap(), Device::CoreML);
+        assert_eq!(select_device(Device::Cpu).unwrap(), Device::Cpu);
+        assert!(validate_device("cuda").is_err());
+        assert!(validate_device("directml").is_err());
+        assert_eq!(
+            runtime_path(Device::Cpu).unwrap(),
+            executable_dir()
+                .unwrap()
+                .join("runtime/libonnxruntime.dylib")
+        );
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn windows_device_selection() {
+        assert!(validate_device("coreml").is_err());
         assert_eq!(parse_device("cuda").unwrap(), Device::Cuda);
         assert_eq!(parse_device("directml").unwrap(), Device::DirectML);
     }

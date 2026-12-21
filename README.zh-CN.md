@@ -68,9 +68,27 @@ decoder 的判断偏保守。漫画中的误切会破坏分镜上下文，因此
 
 ## 使用方法
 
-发布包包含 worker、模型文件以及 DirectML 和 CPU 运行时文件。本地构建需要 crate 使用的 OpenCV 和 GEOS 原生依赖。
+每个平台的压缩包都包含 worker、两个 ONNX 模型和运行所需的原生库。
 
-### 运行测试
+### macOS（Apple Silicon）
+
+默认的 `--device auto` 优先使用 Core ML 推理。如果模型初始化失败，worker 会自动回退到 CPU。
+
+在解压目录中执行以下命令，将 `image` 换成本地图片路径。
+
+```bash
+printf '%s\n' '{"protocol_version":1,"id":17,"image":"/Users/me/books/page-001.png","threshold":0.02}' | \
+  ./koma-layout-worker \
+    models/segment/layout-unet.onnx \
+    models/segment/PP-OCRv5_server_det.onnx \
+    --device auto
+```
+
+需要常驻运行时，从 `./koma-layout-worker` 那一行开始执行。和 Windows 版一样，每行输入一条 JSON 请求，读取一条 JSON 响应。
+
+### 本地构建和测试
+
+在 Apple Silicon Mac 上，安装 Xcode 命令行工具、Rust、CMake 和 Ninja 后，在仓库根目录运行 `./scripts/build-worker-macos.sh`。脚本会运行测试并生成 `artifacts/koma-core-macos-arm64-local.zip`。本地包使用 ad hoc 签名，未经 Apple 公证。
 
 这组测试不加载 ONNX 模型，适合先确认 Rust 和原生依赖已经配置好。
 
@@ -80,7 +98,7 @@ cargo test --manifest-path Cargo.toml --locked --no-default-features
 
 ### 启动 worker
 
-在发布包根目录执行下面的命令。`--device auto` 会依次尝试 CUDA、DirectML 和 CPU。
+在 Windows 发布包根目录执行下面的命令。`--device auto` 会依次尝试 CUDA、DirectML 和 CPU。
 
 ```powershell
 koma-layout-worker.exe `
@@ -114,7 +132,11 @@ $request | .\koma-layout-worker.exe `
 
 ## 设备和线程配置
 
-`--device auto|cpu|cuda|directml` 会覆盖 `KOMA_LAYOUT_DEVICE` 和 worker 旁边的 `device.txt`。`auto` 依次尝试 CUDA、DirectML 和 CPU。CUDA 会搜索 `runtime/cuda`、worker 所在目录以及 `KOMA_LAYOUT_CUDA_PATH` 中以分号分隔的目录。DirectML 文件位于 `runtime/dml`。
+设备配置优先级从高到低依次为 `--device`、`KOMA_LAYOUT_DEVICE`、worker 旁边的 `device.txt`，默认使用 `auto`。
+
+macOS 支持 `auto`、`coreml` 和 `cpu`。指定 `coreml` 时，部分算子仍可能在 CPU 上运行。
+
+Windows 支持 `auto`、`cpu`、`cuda` 和 `directml`。`auto` 依次尝试 CUDA、DirectML 和 CPU。CUDA 会搜索 `runtime/cuda`、worker 所在目录以及 `KOMA_LAYOUT_CUDA_PATH` 中以分号分隔的目录。DirectML 文件位于 `runtime/dml`。
 
 `--inference-threads` 和 `--postprocess-threads` 会覆盖对应的 `KOMA_LAYOUT_*` 环境变量，且必须是正整数。默认分别为 1 个推理 worker 和 2 个后处理 worker。
 

@@ -79,9 +79,27 @@ The image below explains the basic decision flow. It is an illustrative schemati
 
 ## Usage
 
-The release package contains the worker executable, model files and DirectML and CPU runtime files. A local build needs the native OpenCV and GEOS dependencies used by the crate.
+Each package contains the worker, both ONNX models and the native libraries for its platform.
 
-### Run tests
+### macOS on Apple Silicon
+
+The default `--device auto` tries Core ML first and falls back to CPU if model initialization fails.
+
+Run this command from the extracted package directory, replacing `image` with a local image path.
+
+```bash
+printf '%s\n' '{"protocol_version":1,"id":17,"image":"/Users/me/books/page-001.png","threshold":0.02}' | \
+  ./koma-layout-worker \
+    models/segment/layout-unet.onnx \
+    models/segment/PP-OCRv5_server_det.onnx \
+    --device auto
+```
+
+To keep the worker running, start with the `./koma-layout-worker` line. As on Windows, send one JSON request per line and read one JSON response per line.
+
+### Local builds and tests
+
+On Apple Silicon, install the Xcode command line tools, Rust, CMake and Ninja. Run `./scripts/build-worker-macos.sh` from the repository root to run the tests and create `artifacts/koma-core-macos-arm64-local.zip`. The local build uses ad hoc signing and is not notarized.
 
 These tests do not load ONNX models. They are useful for checking the Rust and native dependencies first.
 
@@ -91,7 +109,7 @@ cargo test --manifest-path Cargo.toml --locked --no-default-features
 
 ### Start the worker
 
-Run this command from the release package root. `--device auto` probes CUDA, then DirectML, then CPU.
+On Windows, run this command from the release package root. `--device auto` probes CUDA, then DirectML, then CPU.
 
 ```powershell
 koma-layout-worker.exe `
@@ -125,7 +143,11 @@ The full request and response contract is in [`protocol/v1.md`](protocol/v1.md).
 
 ## Device and thread configuration
 
-`--device auto|cpu|cuda|directml` overrides `KOMA_LAYOUT_DEVICE` and the `device.txt` beside the worker. `auto` probes CUDA, then DirectML, then CPU. CUDA is searched under `runtime/cuda`, beside the worker and in the semicolon-separated directories in `KOMA_LAYOUT_CUDA_PATH`. DirectML files are bundled under `runtime/dml`.
+`--device` overrides `KOMA_LAYOUT_DEVICE`, which overrides `device.txt` beside the worker. The default is `auto`.
+
+On macOS, use `auto`, `coreml` or `cpu`. Some operators may still run on CPU with `coreml`.
+
+On Windows, use `auto`, `cpu`, `cuda` or `directml`. `auto` probes CUDA, then DirectML, then CPU. CUDA is searched under `runtime/cuda`, beside the worker and in the semicolon-separated directories in `KOMA_LAYOUT_CUDA_PATH`. DirectML files are bundled under `runtime/dml`.
 
 `--inference-threads` and `--postprocess-threads` override `KOMA_LAYOUT_INFERENCE_THREADS` and `KOMA_LAYOUT_POSTPROCESS_THREADS`. Both values must be positive integers. Defaults are one inference worker and two post-processing workers.
 
@@ -169,7 +191,7 @@ The tracked model files are
 - `models/segment/layout-unet.onnx`
 - `models/segment/PP-OCRv5_server_det.onnx`
 
-They are tracked with Git LFS and included in release packages. CUDA Provider, CUDA and cuDNN redistributables are supplied by users who need CUDA. Release archives contain the worker, model files and the bundled DirectML and CPU runtime files.
+They are tracked with Git LFS and included in release packages. CUDA Provider, CUDA and cuDNN redistributables are supplied by users who need CUDA. Windows packages bundle DirectML and CPU support. macOS packages bundle Core ML and CPU support.
 
 ## Scope and limitations
 
