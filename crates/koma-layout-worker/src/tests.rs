@@ -20,7 +20,7 @@ fn blank_is_empty_and_trace_is_opt_in() -> Result<()> {
     assert!(prediction.panels.is_empty());
     assert_eq!(
         serde_json::to_value(prediction)?,
-        serde_json::json!({"panels":[],"diagnostics":[]})
+        serde_json::json!({"panels":[],"reading_order":{"rtl":[],"ltr":[]},"diagnostics":[]})
     );
     assert!(page.decode_grid(f64::NAN).is_err());
     Ok(())
@@ -45,6 +45,11 @@ fn repeated_decoding_respects_ocr_in_both_orientations() -> Result<()> {
             },
         )?;
         assert_eq!(plain.panels.len(), 2);
+        assert_eq!(plain.reading_order.ltr, [0, 1]);
+        assert_eq!(
+            plain.reading_order.rtl,
+            if vertical { [1, 0] } else { [0, 1] }
+        );
         assert_eq!(plain.trace.unwrap().grid, page.decode_grid(0.02)?);
         let protected = prepare(Maps { text, ..page.maps })?;
         assert_eq!(protected.boxes.len(), 1);
@@ -124,6 +129,8 @@ fn unscaled_outlines_reach_both_original_extents() -> Result<()> {
         },
     )?;
     assert_eq!(result.panels.len(), 1);
+    assert_eq!(result.reading_order.rtl, [0]);
+    assert_eq!(result.reading_order.ltr, [0]);
     assert!(result.panels[0].points.contains(&Point { x: 600, y: 900 }));
     assert_eq!(result.diagnostics.len(), 3);
     Ok(())

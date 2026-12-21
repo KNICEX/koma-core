@@ -2,7 +2,7 @@
 //! Requests are multiplexed by id so a small inference pool can feed a bounded
 //! post-processing pool without starting another model process.
 use anyhow::{ensure, Context, Result};
-use koma_layout::{validate_device, Engine, Options, PreparedPage, GRID_SIZE};
+use koma_layout::{validate_device, Engine, Options, Panel, PreparedPage, ReadingOrder, GRID_SIZE};
 use serde_json::{json, Value};
 use std::{
     io::{self, BufRead, Write},
@@ -35,12 +35,20 @@ fn default_protocol_version() -> u32 {
 }
 
 #[derive(serde::Deserialize)]
+#[serde(untagged)]
+enum Source {
+    Image { image: PathBuf },
+    Polygons { panels: Vec<Panel> },
+}
+
+#[derive(serde::Deserialize)]
 struct Request {
     #[serde(default = "default_protocol_version")]
     protocol_version: u32,
     #[serde(default)]
     id: u64,
-    image: PathBuf,
+    #[serde(flatten)]
+    source: Source,
     #[serde(default)]
     threshold: f64,
     #[serde(default)]
@@ -61,6 +69,11 @@ fn validate_protocol(request: &Request) -> Result<()> {
 }
 
 impl Request {
+    fn order_only(&self, panels: &[Panel]) -> Result<Value> {
+        ensure!(self.thresholds.is_none(), "thresholds require an image");
+        Ok(json!({"reading_order": ReadingOrder::from_panels(panels)?}))
+    }
+
     fn respond(self, page: &PreparedPage, started: Instant) -> Result<Value> {
         if let Some(ts) = self.thresholds {
             ensure!(!ts.is_empty(), "empty thresholds");
@@ -149,7 +162,19 @@ fn inference_worker(
             Err(_) => break,
         };
         let id = request.id;
-        let result = (|| -> Result<PostJob> {
+        let image = match &request.source {
+            Source::Image { image } => image,
+            Source::Polygons { panels } => {
+                if response_tx
+                    .send(response(id, request.order_only(panels)))
+                    .is_err()
+                {
+                    break;
+                }
+                continue;
+            }
+        };
+        let result = (|| -> Result<(Instant, PreparedPage)> {
             let (started, page) = if let Some(ref ocr) = ocr {
                 let engine = match &mut engine {
                     Some(engine) => engine,
@@ -157,27 +182,24 @@ fn inference_worker(
                         Engine::new_with_device(&weights, ocr, device.as_deref())?.with_tta(tta),
                     ),
                 };
-                (Instant::now(), engine.prepare(&request.image)?)
+                (Instant::now(), engine.prepare(image)?)
             } else {
-                (Instant::now(), PreparedPage::replay(&request.image)?)
+                (Instant::now(), PreparedPage::replay(image)?)
             };
             if let Some(dir) = &freeze {
-                let mut name = request
-                    .image
-                    .file_name()
-                    .context("expected image file")?
-                    .to_owned();
+                let mut name = image.file_name().context("expected image file")?.to_owned();
                 name.push(".bin");
                 page.freeze(&dir.join(name))?;
             }
-            Ok(PostJob {
-                request,
-                page,
-                started,
-            })
+            Ok((started, page))
         })();
         match result {
-            Ok(job) => {
+            Ok((started, page)) => {
+                let job = PostJob {
+                    request,
+                    page,
+                    started,
+                };
                 if post_tx.send(job).is_err() {
                     break;
                 }
@@ -363,6 +385,85 @@ mod protocol_tests {
         assert!(!request.debug);
         assert!(!request.trace);
         assert!(request.thresholds.is_none());
+    }
+
+    #[test]
+    fn edited_polygons_bypass_image_loading_and_report_invalid_geometry() {
+        let (tx, rx) = mpsc::channel();
+        let (post, jobs) = mpsc::sync_channel(2);
+        let (out, results) = mpsc::channel();
+        for line in [
+            r#"{"id":8,"panels":[{"points":[]}]}"#,
+            r#"{"id":9,"panels":[{"points":[{"x":0,"y":0},{"x":100,"y":0},{"x":0,"y":100}]},{"points":[{"x":100,"y":0},{"x":200,"y":0},{"x":100,"y":100}]}]}"#,
+        ] {
+            tx.send(serde_json::from_str(line).unwrap()).unwrap();
+        }
+        drop(tx);
+        inference_worker(
+            PathBuf::new(),
+            None,
+            false,
+            None,
+            None,
+            Arc::new(Mutex::new(rx)),
+            post,
+            out,
+        );
+        assert!(jobs.try_recv().is_err());
+        let invalid = results.recv().unwrap();
+        assert_eq!(invalid["id"], 8);
+        assert_eq!(invalid["ok"], false);
+        assert_eq!(
+            results.recv().unwrap(),
+            json!({
+                "protocol_version": 1, "id": 9, "ok": true,
+                "body": {"reading_order": {"rtl": [1,0], "ltr": [0,1]}}
+            })
+        );
+    }
+
+    #[test]
+    fn normal_response_adds_orders_without_changing_grid_mode() {
+        use koma_layout::Maps;
+        use ndarray::Array2;
+        let mut maps = Maps {
+            image: Array2::from_elem((384, 384), 120),
+            edge: Array2::zeros((384, 384)),
+            center: Array2::ones((384, 384)),
+            text: Array2::zeros((384, 384)),
+        };
+        maps.edge.column_mut(190).fill(1.);
+        maps.edge.row_mut(190).fill(1.);
+        let page = PreparedPage::from_maps(maps, |_, _| unreachable!()).unwrap();
+        let run = |line| {
+            let request: Request = serde_json::from_str(line).unwrap();
+            request.respond(&page, Instant::now()).unwrap()
+        };
+        let normal = run(r#"{"image":"page.png"}"#);
+        let traced = run(r#"{"image":"page.png","trace":true}"#);
+        let grids = run(r#"{"image":"page.png","thresholds":[0.02]}"#);
+        assert_eq!(normal["panels"], traced["panels"]);
+        assert_eq!(normal["reading_order"], traced["reading_order"]);
+        assert_eq!(traced["grid"], grids["grids"][0]);
+        assert!(grids.get("reading_order").is_none());
+        // Identify corners from the returned geometry, independent of which
+        // axis won the first cut.
+        let corners = |direction: &str| {
+            normal["reading_order"][direction]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|index| {
+                    let panel = &normal["panels"][index.as_u64().unwrap() as usize];
+                    let points = panel["points"].as_array().unwrap();
+                    let right = points.iter().any(|p| p["x"] == 384);
+                    let bottom = points.iter().any(|p| p["y"] == 384);
+                    2 * bottom as usize + right as usize
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(corners("ltr"), [0, 1, 2, 3]);
+        assert_eq!(corners("rtl"), [1, 0, 3, 2]);
     }
 
     #[test]

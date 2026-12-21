@@ -1,5 +1,6 @@
 //! Build page evidence once and recursively commit complete subtrees.
 use super::*;
+use crate::reading_order::Tree;
 impl<'a> Page<'a> {
     pub fn new(
         image: &'a Array2<u8>,
@@ -41,9 +42,9 @@ impl<'a> Page<'a> {
             directions,
         })
     }
-    pub fn decode(&self, events: &Trace) -> Result<Vec<Ring>> {
+    pub fn decode(&self, events: &Trace) -> Result<(Vec<Ring>, Tree)> {
         if !self.ink.iter().any(|&x| x) {
-            return Ok(vec![]);
+            return Ok((vec![], Tree::Empty));
         }
         self.visit(&rect([0., 0.], [LAST, LAST])?, &[], "R", events, 50)
     }
@@ -54,7 +55,7 @@ impl<'a> Page<'a> {
         path: &str,
         events: &Trace,
         depth: usize,
-    ) -> Result<Vec<Ring>> {
+    ) -> Result<(Vec<Ring>, Tree)> {
         let r = Region::new(self, shape)?;
         let axes = r.axes()?;
         events.begin(path, &r)?;
@@ -67,30 +68,42 @@ impl<'a> Page<'a> {
                 },
                 |cut| {
                     ensure!(depth > 0, "invalid partition depth");
-                    let mark = events.selected(path, &cut, axes[cut.axis].v);
+                    let axis = &axes[cut.axis];
+                    let mark = events.selected(path, &cut, axis.v);
                     let mut next = knots.to_vec();
                     next.extend_from_slice(&cut.points[1..cut.points.len() - 1]);
-                    let mut children = vec![];
-                    for (i, part) in cut.parts.iter().enumerate() {
-                        children.extend(self.visit(
-                            part,
+                    let child = |i: usize| {
+                        self.visit(
+                            &cut.parts[i],
                             &next,
                             &format!("{path}.{i}"),
                             events,
                             depth - 1,
-                        )?)
-                    }
-                    let joined = join(children, self.scale)?;
-                    if joined.is_none() {
+                        )
+                    };
+                    let (mut rings, first) = child(0)?;
+                    let (other, second) = child(1)?;
+                    rings.extend(other);
+                    let Some(joined) = join(rings, self.scale)? else {
                         events.rollback(path, mark);
-                    }
-                    Ok(joined)
+                        return Ok(None);
+                    };
+                    // split() puts the left or upper face first. Commit the
+                    // hierarchy only after both projected faces have passed.
+                    let children = Box::new([first, second]);
+                    let tree = if axis.v {
+                        Tree::Columns(children)
+                    } else {
+                        let y = |x| axis.y as f64 + cut.line.at(x);
+                        Tree::Rows([y(0.), y((axis.w - 1) as f64)], children)
+                    };
+                    Ok(Some((joined, tree)))
                 },
             )?;
             if let Some(out) = result {
                 return Ok(out);
             }
         }
-        Ok(vec![trim(shape, r.bounds, knots)?])
+        Ok((vec![trim(shape, r.bounds, knots)?], Tree::Leaf))
     }
 }

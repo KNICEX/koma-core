@@ -7,6 +7,7 @@ mod evidence;
 mod geometry;
 #[cfg(feature = "inference")]
 mod model;
+mod reading_order;
 mod replay;
 mod routing;
 mod text;
@@ -23,6 +24,7 @@ use vision::*;
 pub use diagnostics::Layer;
 #[cfg(feature = "inference")]
 pub use model::{validate_device, Engine};
+pub use reading_order::ReadingOrder;
 pub const GRID_SIZE: usize = 768;
 const N: usize = GRID_SIZE;
 pub type Pt = [f64; 2];
@@ -55,18 +57,19 @@ pub struct PreparedPage {
     page_ms: f64,
     crop_ms: f64,
 }
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Serialize, serde::Deserialize, PartialEq)]
 pub struct Point {
     pub x: i32,
     pub y: i32,
 }
-#[derive(Debug, Serialize, PartialEq)]
+#[derive(Debug, Serialize, serde::Deserialize, PartialEq)]
 pub struct Panel {
     pub points: Vec<Point>,
 }
 #[derive(Serialize)]
 pub struct Prediction {
     pub panels: Vec<Panel>,
+    pub reading_order: ReadingOrder,
     pub diagnostics: Vec<Layer>,
     #[serde(flatten, skip_serializing_if = "Option::is_none")]
     pub trace: Option<DecodeTrace>,
@@ -151,14 +154,17 @@ impl PreparedPage {
     }
     /// Pre-projection polygons for offline scoring. No trace or PNG encoding.
     pub fn decode_grid(&self, threshold: f64) -> Result<Vec<Ring>> {
-        self.page(threshold)?
-            .decode(&decoder::Trace::new(false, false))
+        let (rings, _) = self
+            .page(threshold)?
+            .decode(&decoder::Trace::new(false, false))?;
+        Ok(rings)
     }
     pub fn decode(&self, threshold: f64, options: Options) -> Result<Prediction> {
         let start = Instant::now();
         let page = self.page(threshold)?;
         let events = decoder::Trace::new(options.trace, options.debug);
-        let rings = page.decode(&events)?;
+        let (rings, tree) = page.decode(&events)?;
+        let reading_order = tree.reading_order();
         let decode_ms = start.elapsed().as_secs_f64() * 1000.;
         let panels = rings
             .iter()
@@ -187,6 +193,7 @@ impl PreparedPage {
         });
         Ok(Prediction {
             panels,
+            reading_order,
             diagnostics,
             trace,
         })

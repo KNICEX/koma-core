@@ -3,7 +3,9 @@
 - Keep public worker input and output compatible with protocol v1 unless a new protocol version is documented and tested.
 - Keep the library independent of koma business models. It returns pre-delivery polygons in original image coordinates.
 - Keep model-free decoder tests and worker protocol tests in this repository.
-- Keep training, product APIs, recipes, reading order and persistence in the `koma` repository.
+- Keep reading order row-first. Return both RTL and LTR as zero-based
+  permutations of the unchanged panel array. Use only committed splits for
+  predictions and support model-free reordering of edited polygons.
 - Use UTF-8 for Rust code and documentation.
 - Do not commit build output, native SDK caches or frozen user data. Runtime ONNX
   models under `models/segment/` are tracked with Git LFS and are included in

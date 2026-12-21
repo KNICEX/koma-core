@@ -8,7 +8,7 @@
 
 `koma-core` is a Rust runtime for comic page layout decoding. It turns a comic page into panel polygons in the original image coordinate system. The runtime combines a layout U-Net, PaddleOCR text detection, geometric evidence and conservative path validation. It provides both a reusable decoder library and a long-lived JSON Lines worker.
 
-This project focuses on layout inference and post-processing. Cropping, reading order and business-data persistence are outside the worker's scope.
+The worker handles layout inference and post-processing, including both right-to-left (RTL) and left-to-right (LTR) reading orders. The caller selects the direction, crops images and persists business data.
 
 ## Processing pipeline
 
@@ -18,7 +18,7 @@ This project focuses on layout inference and post-processing. Cropping, reading 
 4. The path planner evaluates straight paths and short detours around local interruptions.
 5. Geometry, artwork, text and parent-region checks validate each candidate.
 6. Accepted cuts recursively subdivide a region. A failed or ambiguous cut keeps the larger region intact.
-7. The worker returns integer polygons in original image coordinates.
+7. The worker derives reading order from the committed split tree and returns integer polygons in original image coordinates with two index arrays.
 
 ## Post-processing principles
 
@@ -141,6 +141,18 @@ The `body.panels` field contains the panel list. Each panel has a `points` array
 
 The full request and response contract is in [`protocol/v1.md`](protocol/v1.md). Add `"debug": true` for PNG diagnostic layers and `"trace": true` for decoder events and timing. The worker accepts multiple requests in one process. Each request must occupy one line.
 
+### Reading panels in order
+
+Normal predictions include both `body.reading_order.rtl` and `body.reading_order.ltr`. Each contains zero-based indices into the unchanged `body.panels` array. To switch direction, use the other index array.
+
+Both directions read rows from top to bottom. Where horizontal cuts align across columns, the worker finishes each row first. Beside a tall panel, stacked panels stay together. For example, suppose a two-row page has panels 0, 1, 2 from left to right at the top and 3, 4, 5 below. The orders are
+
+```json
+{"reading_order":{"rtl":[2,1,0,5,4,3],"ltr":[0,1,2,3,4,5]}}
+```
+
+After editing polygons, send `panels` in place of `image` to compute just the reading order. Start the worker with `--replay` to use this mode without models or replay files. Rust callers can also use `ReadingOrder::from_panels(&panels)`. Without the original splits the worker estimates groups from bounding boxes, so angled or overlapping panels may differ from the original prediction.
+
 ## Device and thread configuration
 
 `--device` overrides `KOMA_LAYOUT_DEVICE`, which overrides `device.txt` beside the worker. The default is `auto`.
@@ -176,7 +188,7 @@ Each inference worker owns its own model sessions. Models are loaded when the wo
 
 Start with one inference worker on DirectML. Increasing `--inference-threads` creates more model sessions and uses more VRAM. It may increase throughput, but it can also add scheduling overhead and is not guaranteed to be faster.
 
-`--postprocess-threads` affects decoding, path validation and polygon generation after inference. It does not replace inference workers. The default of one inference worker and two post-processing workers is a practical starting point for DirectML.
+`--postprocess-threads` affects decoding, path validation, polygon generation and reading order after inference. It does not replace inference workers. The default of one inference worker and two post-processing workers is a practical starting point for DirectML.
 
 ### Measuring your own workload
 
@@ -195,7 +207,7 @@ They are tracked with Git LFS and included in release packages. CUDA Provider, C
 
 ## Scope and limitations
 
-- Output polygons are pre-delivery geometry. Cropping, reading order and persistence belong to downstream systems.
+- Reading order is inferred from layout. Column-first works such as side-by-side four-panel strips may need manual adjustment.
 - The decoder is tuned for comic-page structure. It is not a general document-layout engine.
 - OCR is used as geometric evidence and a protection signal. The worker does not return recognized text.
 - A valid `panels: []` response means that no safe split was found.
