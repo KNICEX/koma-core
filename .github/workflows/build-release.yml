@@ -1,7 +1,8 @@
 name: Build release
 
 on:
-  workflow_dispatch:
+  push:
+    branches: [ci/koma-core-packaging]
 
 permissions:
   contents: read
@@ -112,56 +113,3 @@ jobs:
           path: artifacts/koma-core-${{ matrix.target }}-${{ env.VERSION }}.zip
           if-no-files-found: error
           compression-level: 0
-
-  publish:
-    needs: [select, build]
-    if: github.event_name == 'workflow_dispatch' && github.ref_type == 'tag' && github.repository == 'KNICEX/koma-core'
-    permissions:
-      contents: write
-    concurrency: publish-${{ github.ref }}
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: koma-core-*-${{ needs.select.outputs.version }}
-          merge-multiple: true
-      - name: Verify tag and draft assets before publishing
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ needs.select.outputs.version }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          repo="repos/$GITHUB_REPOSITORY"
-          verify_tag() {
-            object=$(gh api "$repo/git/ref/tags/$TAG" --jq .object)
-            while [[ $(jq -r .type <<< "$object") == tag ]]; do
-              object=$(gh api "$repo/git/tags/$(jq -r .sha <<< "$object")" --jq .object)
-            done
-            jq -e --arg sha "$GITHUB_SHA" '.type == "commit" and .sha == $sha' <<< "$object"
-          }
-          verify_tag
-          gh api --paginate "$repo/releases?per_page=100" --jq '.[].tag_name' > existing
-          if grep -Fxq "$TAG" existing; then
-            echo "Release or draft already exists for $TAG"
-            exit 1
-          fi
-          files=("koma-core-windows-x86_64-$TAG.zip" "koma-core-macos-arm64-$TAG.zip")
-          sha256sum "${files[@]}" > SHA256SUMS.txt
-          files+=(SHA256SUMS.txt)
-          beta=false
-          if [[ $TAG == *-beta.* ]]; then beta=true; fi
-          id=$(gh api "$repo/releases" -f tag_name="$TAG" -f name="$TAG" -f target_commitish="$GITHUB_SHA" -F draft=true -F prerelease="$beta" --jq .id)
-          for file in "${files[@]}"; do
-            gh api "https://uploads.github.com/$repo/releases/$id/assets?name=$file" --input "$file" -H 'Content-Type: application/octet-stream' --silent
-          done
-          draft=$(gh api "$repo/releases/$id")
-          jq -e --arg tag "$TAG" --argjson beta "$beta" '
-            .draft and .tag_name == $tag and .prerelease == $beta and (.assets | length == 3)' <<< "$draft"
-          for file in "${files[@]}"; do
-            digest=$(sha256sum "$file" | cut -d' ' -f1)
-            jq -e --arg name "$file" --arg digest "sha256:$digest" '
-              .assets[] | select(.name == $name) | .state == "uploaded" and .digest == $digest' <<< "$draft"
-          done
-          verify_tag
-          gh api -X PATCH "$repo/releases/$id" -F draft=false --jq .html_url
