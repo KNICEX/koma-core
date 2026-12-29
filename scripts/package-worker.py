@@ -27,6 +27,20 @@ def check_models(root):
             raise ValueError(f"Missing or corrupt LFS model: {path}")
 
 
+def verify_predictions(body, replay):
+    if not isinstance(body["panels"], list) or replay["panels"] != body["panels"]:
+        raise RuntimeError("Invalid CPU prediction or different replay result")
+    expected = list(range(len(body["panels"])))
+    for direction in ("rtl", "ltr"):
+        for result in (body, replay):
+            order = result["reading_order"][direction]
+            if (not isinstance(order, list) or any(type(i) is not int for i in order)
+                    or sorted(order) != expected):
+                raise RuntimeError(f"Invalid {direction} reading order")
+        if body["reading_order"][direction] != replay["reading_order"][direction]:
+            raise RuntimeError(f"Different {direction} replay order")
+
+
 def smoke(root):
     windows = os.name == "nt"
     worker = root / ("koma-layout-worker.exe" if windows else "koma-layout-worker")
@@ -61,8 +75,7 @@ def smoke(root):
     args = [root / model for model in MODELS]
     body = request([*args, "--device", "cpu", "--freeze", root.parent], image=str(image))
     replay = request(["--replay"], image=str(image) + ".bin")
-    if not isinstance(body["panels"], list) or replay["panels"] != body["panels"]:
-        raise RuntimeError("Invalid CPU prediction or different replay result")
+    verify_predictions(body, replay)
     print("Replay and CPU inference passed")
 
 

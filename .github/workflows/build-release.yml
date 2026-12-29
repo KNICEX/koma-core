@@ -48,15 +48,33 @@ jobs:
           lfs: true
           persist-credentials: false
       - uses: actions/setup-python@v6
+        id: python
         with:
           python-version: '3.12'
       - run: python scripts/package-worker.py check-models
       - uses: dtolnay/rust-toolchain@stable
         with:
           toolchain: ${{ matrix.toolchain }}
-      - id: rust
+      - if: runner.os == 'macOS'
+        run: command -v ninja || brew install ninja
+      - id: tools
         shell: bash
-        run: echo "version=$(rustc -V | cut -d' ' -f2)" >> "$GITHUB_OUTPUT"
+        run: |
+          set -eo pipefail
+          : "${ImageVersion:?Missing runner image version}"
+          {
+            echo "$ImageVersion"
+            rustc -vV
+            cmake --version
+            if [[ "$RUNNER_OS" == macOS ]]; then
+              xcodebuild -version
+              clang --version
+              ninja --version
+            else
+              gcc --version
+            fi
+          } > worker-tools.txt
+          python -c 'import hashlib; print("version=" + hashlib.file_digest(open("worker-tools.txt", "rb"), "sha256").hexdigest())' >> "$GITHUB_OUTPUT"
       - uses: actions/cache@v5
         id: cache
         with:
@@ -67,7 +85,7 @@ jobs:
             runs/native-sdk
             runs/mac
             .venv-worker
-          key: worker-${{ matrix.runner }}-${{ steps.rust.outputs.version }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'scripts/build-worker.*', 'scripts/build-worker-macos.sh', '.github/workflows/build-release.yml') }}
+          key: worker-${{ matrix.runner }}-${{ steps.python.outputs.python-version }}-${{ steps.tools.outputs.version }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml', 'scripts/build-worker.*', 'scripts/build-worker-macos.sh', '.github/workflows/build-release.yml') }}
       - uses: astral-sh/setup-uv@v6
         if: runner.os == 'Windows'
         with:
@@ -77,7 +95,7 @@ jobs:
         shell: pwsh
         run: |
           $PSNativeCommandUseErrorActionPreference = $true
-          uv venv .venv-worker --python 3.12
+          uv venv .venv-worker --python "${{ steps.python.outputs.python-path }}"
           uv pip install --python .venv-worker/Scripts/python.exe "libclang==18.1.1"
           uv pip install --python .venv-worker/Scripts/python.exe --no-deps --target .venv-worker/ort-dml "onnxruntime-directml==1.23.0"
       - if: runner.os == 'Windows'
@@ -85,9 +103,7 @@ jobs:
       - if: runner.os == 'Windows'
         run: ./scripts/build-worker.ps1 -OutputDir artifacts/bin
       - if: runner.os == 'macOS'
-        run: |
-          command -v ninja || brew install ninja
-          bash scripts/build-worker-macos.sh
+        run: bash scripts/build-worker-macos.sh
       - name: Package and test extracted worker
         run: python scripts/package-worker.py package
       - uses: actions/upload-artifact@v4
