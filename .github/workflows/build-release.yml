@@ -31,10 +31,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: windows-2022
+          - runner: windows-2025
             target: windows-x86_64
             toolchain: stable-x86_64-pc-windows-gnu
-          - runner: macos-15
+          - runner: macos-26
             target: macos-arm64
             toolchain: stable-aarch64-apple-darwin
     runs-on: ${{ matrix.runner }}
