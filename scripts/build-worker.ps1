@@ -16,7 +16,7 @@ $SdkDir = Resolve-WorkerPath $SdkDir
 $PythonRoot = Resolve-WorkerPath $PythonRoot
 Push-Location $root
 $previous = @{}
-foreach ($name in 'PATH','RUSTUP_TOOLCHAIN','LIBCLANG_PATH','OPENCV_CLANG_ARGS','OPENCV_INCLUDE_PATHS','OPENCV_LINK_PATHS','OPENCV_LINK_LIBS','CMAKE_POLICY_VERSION_MINIMUM','CMAKE_GENERATOR','CARGO_BUILD_JOBS') {
+foreach ($name in 'PATH','RUSTUP_TOOLCHAIN','LIBCLANG_PATH','CLANG_PATH','OPENCV_CLANG_ARGS','OPENCV_INCLUDE_PATHS','OPENCV_LINK_PATHS','OPENCV_LINK_LIBS','CMAKE_POLICY_VERSION_MINIMUM','CMAKE_GENERATOR','CARGO_BUILD_JOBS') {
     $previous[$name] = [Environment]::GetEnvironmentVariable($name, 'Process')
 }
 try {
@@ -44,12 +44,14 @@ try {
         tar.exe -xf $archive -C $sdk
         if ($LASTEXITCODE) { throw 'Cannot unpack LLVM' }
     }
+    # Discover GNU headers with LLVM-MinGW even when the runner has MSVC clang.
+    $env:CLANG_PATH = (Resolve-Path "$clang/clang.exe").Path
     $env:LIBCLANG_PATH = (Resolve-Path "$PythonRoot/Lib/site-packages/clang/native").Path
     $env:OPENCV_CLANG_ARGS = '--target=x86_64-w64-windows-gnu -D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH'
     $env:OPENCV_INCLUDE_PATHS = "$sdk/opencv/build/include"
     $env:OPENCV_LINK_PATHS = "$sdk/local/x64/mingw/lib"
     $env:OPENCV_LINK_LIBS = 'opencv_core4130,opencv_imgproc4130,opencv_imgcodecs4130'
-    $env:PATH = "$sdk/mingw64/bin;$sdk/local/x64/mingw/bin;$env:PATH;$clang"
+    $env:PATH = "$sdk/mingw64/bin;$sdk/local/x64/mingw/bin;$clang;$env:PATH"
     $env:CMAKE_POLICY_VERSION_MINIMUM = '3.5'
     $env:CMAKE_GENERATOR = 'MinGW Makefiles'
     $env:CARGO_BUILD_JOBS = '8'
