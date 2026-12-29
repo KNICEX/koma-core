@@ -212,3 +212,11 @@ They are tracked with Git LFS and included in release packages. CUDA Provider, C
 - OCR is used as geometric evidence and a protection signal. The worker does not return recognized text.
 - A valid `panels: []` response means that no safe split was found.
 - The diagrams in this README are conceptual SVGs. They explain the decisions and are not claims about a specific page prediction.
+
+## GitHub Actions packages
+
+Run **Build release** manually. A branch run uploads test ZIPs identified by the first 12 commit characters. To publish, select an existing tag such as `v1.2.3` or `v1.2.3-beta.1` (prerelease). Pushing a tag alone does nothing.
+
+Windows 2022 (x64 GNU) and Apple Silicon both verify the two Git LFS models, run tests and exercise replay and CPU inference after extracting only the downstream files under `koma-core/`. Keep `scripts/worker-resources.json` aligned with the koodo-koma `extraResources` filters. macOS builds are ad hoc signed and not notarized.
+
+After both builds pass, the workflow checks the tag commit and draft asset digests before publishing `koma-core-windows-x86_64-<tag>.zip`, `koma-core-macos-arm64-<tag>.zip` and `SHA256SUMS.txt`. Existing releases and drafts block retries. Inspect any failed draft manually. Download all three files and run `shasum -a 256 -c SHA256SUMS.txt` to verify.

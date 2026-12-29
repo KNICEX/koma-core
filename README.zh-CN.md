@@ -194,3 +194,11 @@ DirectML 下建议先使用 1 个 inference worker。增加 `--inference-threads
 - OCR 只参与几何判断和文字保护，worker 不返回识别出的文字。
 - `panels: []` 表示没有找到足够安全的分割。
 - README 中的图片是用于解释决策的概念 SVG，不代表某一张具体页面的真实推理结果。
+
+## GitHub Actions 打包
+
+手动运行 **Build release**。选择分支时仅上传以提交 SHA 前 12 位标识的测试 ZIP。发布时选择已有标签，例如 `v1.2.3` 或 `v1.2.3-beta.1`（预发布）。单独推送标签不会触发发布。
+
+Windows 2022（x64 GNU）和 Apple Silicon 均校验两个 Git LFS 模型并运行测试，再仅解压 `koma-core/` 下的下游所需文件，验证 replay 和 CPU 真推理。请保持 `scripts/worker-resources.json` 与 koodo-koma 的 `extraResources` 过滤清单一致。macOS 包使用 ad hoc 签名，未经 Apple 公证。
+
+双端成功后，工作流核对标签提交和草稿附件摘要，再发布 `koma-core-windows-x86_64-<tag>.zip`、`koma-core-macos-arm64-<tag>.zip` 和 `SHA256SUMS.txt`。已有发布或草稿会阻止重试，失败后请人工检查残留草稿。下载全部三个文件后可运行 `shasum -a 256 -c SHA256SUMS.txt` 校验。

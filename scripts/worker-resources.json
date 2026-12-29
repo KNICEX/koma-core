@@ -1,0 +1,40 @@
+{
+  "windows-x86_64": [
+    "device.txt",
+    "koma-layout-worker.exe",
+    "libgcc_s_seh-1.dll",
+    "libopencv_core4130.dll",
+    "libopencv_imgcodecs4130.dll",
+    "libopencv_imgproc4130.dll",
+    "libstdc++-6.dll",
+    "libwinpthread-1.dll",
+    "models/segment/layout-unet.onnx",
+    "models/segment/PP-OCRv5_server_det.onnx",
+    "runtime/dml/DirectML.dll",
+    "runtime/dml/onnxruntime.dll",
+    "runtime/dml/onnxruntime_providers_shared.dll"
+  ],
+  "macos-arm64": [
+    "device.txt",
+    "koma-layout-worker",
+    "lib/libopencv_core.413.dylib",
+    "lib/libopencv_imgcodecs.413.dylib",
+    "lib/libopencv_imgproc.413.dylib",
+    "models/segment/layout-unet.onnx",
+    "models/segment/PP-OCRv5_server_det.onnx",
+    "runtime/libonnxruntime.dylib",
+    "licenses/onnxruntime/LICENSE",
+    "licenses/onnxruntime/ThirdPartyNotices.txt",
+    "licenses/opencv4/LICENSE",
+    "licenses/opencv4/SoftFloat-COPYING.txt",
+    "licenses/opencv4/dlpack-LICENSE",
+    "licenses/opencv4/flatbuffers-LICENSE.txt",
+    "licenses/opencv4/libjpeg-turbo-LICENSE.md",
+    "licenses/opencv4/libjpeg-turbo-README.ijg",
+    "licenses/opencv4/libjpeg-turbo-README.md",
+    "licenses/opencv4/libpng-LICENSE",
+    "licenses/opencv4/libpng-README",
+    "licenses/opencv4/libwebp-COPYING",
+    "licenses/opencv4/zlib-LICENSE"
+  ]
+}
